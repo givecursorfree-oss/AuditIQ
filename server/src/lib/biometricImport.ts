@@ -215,12 +215,15 @@ export function parseBiometricMatrix(matrix: unknown[][]): ParsedBioPunch[] {
     let inTime: string | null = null;
     let outTime: string | null = null;
     if (unusualLayout) {
+      // Device export: Shift = Bio In, In = Bio Out
       inTime = normalizeClock(cellStr(row[shiftCol]));
       outTime = normalizeClock(cellStr(row[inBareCol]));
-    } else if (flatIn >= 0 || inTimeCol >= 0 || outTimeCol >= 0) {
-      const iCol = flatIn >= 0 ? flatIn : inTimeCol;
+    } else if (flatIn >= 0 || inTimeCol >= 0 || inBareCol >= 0 || flatOut >= 0 || outTimeCol >= 0) {
+      // Flat HR template: In / Out (or In Time / Out Time) — bare "In" is Bio In here
+      const iCol = flatIn >= 0 ? flatIn : inTimeCol >= 0 ? inTimeCol : inBareCol;
+      const oCol = flatOut >= 0 ? flatOut : outTimeCol;
       inTime = iCol >= 0 ? normalizeClock(cellStr(row[iCol])) : null;
-      outTime = outTimeCol >= 0 ? normalizeClock(cellStr(row[outTimeCol])) : null;
+      outTime = oCol >= 0 ? normalizeClock(cellStr(row[oCol])) : null;
     }
 
     if (!inTime && !outTime) {

@@ -48,6 +48,18 @@ const flat = parseBiometricMatrix([
 ]);
 assert(flat[0]!.inTime === '10:12' && flat[0]!.outTime === '18:38', 'flat template');
 
+// HR cleaned template: User ID / Name / Date / In / Out / Work hrs (bare In = Bio In)
+const cleaned = parseBiometricMatrix([
+  ['User ID', 'Name', 'Date', 'In', 'Out', 'Work hrs'],
+  ['27', 'Anuj Mundra', '02/11/2026', '09:50', '17:58', '8:08'],
+  ['27', 'Anuj Mundra', '03/11/2026', '09:48', '17:36', '7:48'],
+]);
+assert(cleaned.length === 2, `cleaned rows ${cleaned.length}`);
+assert(cleaned[0]!.inTime === '09:50', `cleaned bio in ${cleaned[0]!.inTime}`);
+assert(cleaned[0]!.outTime === '17:58', `cleaned bio out ${cleaned[0]!.outTime}`);
+assert(cleaned[0]!.workHrs === '8:08', 'cleaned work hrs');
+assert(cleaned[0]!.date === '2026-11-02', `cleaned date ${cleaned[0]!.date}`);
+
 const rec = reconcileAttendanceBio({
   appIn: '10:10',
   appOut: null,
