@@ -897,14 +897,19 @@ router.get('/leaves/inbox', async (req: AuthRequest, res: Response): Promise<voi
   }
 });
 
-// GET /api/attendance/leaves
+// GET /api/attendance/leaves?mine=1 — own history; without mine, firm-wide for managers
 router.get('/leaves', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const mineOnly = String(req.query.mine || '') === '1' || String(req.query.mine || '') === 'true';
+    const status = req.query.status ? String(req.query.status) : '';
     const where: Record<string, unknown> = {};
-    if (!canViewFirmLeaves(req.user!.role)) {
+    if (mineOnly || !canViewFirmLeaves(req.user!.role)) {
       where.userId = req.user!.id;
     } else {
       where.user = { firmId: req.user!.firmId };
+    }
+    if (status && status !== 'all') {
+      where.status = status;
     }
 
     const leaves = await prisma.leaveRequest.findMany({

@@ -56,6 +56,7 @@ export const NAV_CATALOG: NavCatalogItem[] = [
   { id: 'claim-batches', path: '/claims/batches', label: 'Claim Batches', group: 'Team', roles: ['Partner', 'Admin', 'Manager', 'Accounts'], permission: { module: 'expenses', action: 'view' }, sidebarHidden: true },
   { id: 'attendance', path: '/attendance', label: 'Attendance', group: 'Team', roles: ['Partner', 'Admin', 'Manager', 'Staff', 'Intern', 'Accounts', 'HR'], permission: { module: 'attendance', action: 'view' } },
   { id: 'leave-apply', path: '/leave-stipend', label: 'Apply Leave', group: 'Team', tab: 'apply', roles: ['Partner', 'Manager', 'Staff', 'Intern', 'HR'], permission: { module: 'leave', action: 'apply' } },
+  { id: 'leave-history', path: '/leave-stipend', label: 'My leave history', group: 'Team', tab: 'history', roles: ['Partner', 'Manager', 'Staff', 'Intern', 'HR'], permission: { module: 'leave', action: 'apply' } },
   { id: 'leave-manage', path: '/leave-stipend', label: 'Leave Management', group: 'Team', tab: 'inbox', roles: ['Partner', 'Admin', 'Manager', 'HR'], permission: { module: 'leave', action: 'manage' } },
   { id: 'leave-compoff', path: '/leave-stipend', label: 'Comp-off', group: 'Team', tab: 'compoff', roles: ['Partner', 'Admin', 'Manager', 'Staff', 'Intern', 'HR'], permission: { module: 'leave', action: 'apply' }, sidebarHidden: true },
   { id: 'stipend', path: '/leave-stipend', label: 'Stipend', group: 'Team', tab: 'stipend', roles: ['Intern'], permission: { module: 'leave', action: 'apply' } },

@@ -65,7 +65,7 @@ interface StipendRecord {
   user: { firstName: string; lastName: string };
 }
 
-type LeaveTab = 'apply' | 'inbox' | 'calendar' | 'stipend' | 'ediary' | 'compoff' | 'holidays';
+type LeaveTab = 'apply' | 'history' | 'inbox' | 'calendar' | 'stipend' | 'ediary' | 'compoff' | 'holidays';
 
 /** Must match server FINAL_LEAVE_APPROVER_EMAILS — these may Sanction after manager approval. */
 const FINAL_LEAVE_SANCTION_EMAILS = [
@@ -108,8 +108,12 @@ export default function LeaveStipend() {
 
   const [tab, setTab] = useState<LeaveTab>('apply');
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
+  const [myLeaves, setMyLeaves] = useState<LeaveRequest[]>([]);
   const [inbox, setInbox] = useState<LeaveRequest[]>([]);
   const [balance, setBalance] = useState<LeaveBalance | null>(null);
+  const [historyView, setHistoryView] = useState<
+    'all' | 'Pending' | 'Manager Approved' | 'Approved' | 'Rejected'
+  >('all');
   const [stipends, setStipends] = useState<StipendRecord[]>([]);
   const [icaiMin, setIcaiMin] = useState<Record<string, number>>({});
   const [calendar, setCalendar] = useState<LeaveRequest[]>([]);
@@ -152,6 +156,7 @@ export default function LeaveStipend() {
   const visibleTabs = useMemo(() => {
     const tabs: { k: LeaveTab; l: string }[] = [];
     if (canApply) tabs.push({ k: 'apply', l: 'Apply for leave' });
+    if (canApply) tabs.push({ k: 'history', l: 'My leave history' });
     if (canManage) tabs.push({ k: 'inbox', l: 'Leave management' });
     if (canApply || canManage) tabs.push({ k: 'calendar', l: 'Calendar' });
     if (canCompOffRequest || canCompOffManage) tabs.push({ k: 'compoff', l: 'Comp-off' });
@@ -167,6 +172,10 @@ export default function LeaveStipend() {
     setLoadError(null);
     const tasks: Promise<void>[] = [
       api.get<LeaveRequest[]>('/attendance/leaves').then((r) => setLeaves(r.data)),
+      api
+        .get<LeaveRequest[]>('/attendance/leaves', { params: { mine: '1' } })
+        .then((r) => setMyLeaves(r.data))
+        .catch(() => setMyLeaves([])),
       api.get<LeaveBalance>('/attendance/leaves/balance').then((r) => setBalance(r.data)),
       api.get(`/stipend`).then((r) => {
         setStipends(r.data.records || []);
@@ -274,6 +283,11 @@ export default function LeaveStipend() {
   }, [focusLeaveId, tab, inbox, leaves]);
 
   const canFinalSanction = canSanctionLeaveFinally(user?.email);
+
+  const myHistoryRows = useMemo(() => {
+    if (historyView === 'all') return myLeaves;
+    return myLeaves.filter((l) => l.status === historyView);
+  }, [myLeaves, historyView]);
 
   const inboxRows = useMemo(() => {
     const base = canManage ? inbox : leaves.filter((l) => l.status === 'Pending');
@@ -442,7 +456,7 @@ export default function LeaveStipend() {
               ? 'Firm leave inbox, calendar, comp-off credits, and balances for staff and articles.'
             : isIntern
               ? 'ICAI articleship leave balances, stipend, and e-diary.'
-              : 'Submit leave requests for manager approval.'
+              : 'Apply for leave and track pending, approved, and rejected requests.'
         }
       />
 
@@ -608,6 +622,78 @@ export default function LeaveStipend() {
             </PanelCard>
           </div>
         </div>
+      )}
+
+      {tab === 'history' && canApply && (
+        <PanelCard
+          title="My leave history"
+          bodyClassName="p-0"
+          action={
+            <select
+              className="input-field w-auto"
+              aria-label="My leave status filter"
+              value={historyView}
+              onChange={(e) => setHistoryView(e.target.value as typeof historyView)}
+            >
+              <option value="all">All</option>
+              <option value="Pending">Pending</option>
+              <option value="Manager Approved">Manager approved</option>
+              <option value="Approved">Approved</option>
+              <option value="Rejected">Not approved / Rejected</option>
+            </select>
+          }
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="table-header text-left">
+                  <th className="px-4 py-3">Type</th>
+                  <th className="px-4 py-3">From</th>
+                  <th className="px-4 py-3">To</th>
+                  <th className="px-4 py-3 text-right">Days</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {myHistoryRows.map((l) => (
+                  <tr key={l.id} className="border-t border-border">
+                    <td className="px-4 py-2">
+                      {l.type}
+                      {l.examLevel ? ` (${l.examLevel})` : ''}
+                      {l.halfDay ? ' · half day' : ''}
+                    </td>
+                    <td className="px-4 py-2">{new Date(l.fromDate).toLocaleDateString('en-IN')}</td>
+                    <td className="px-4 py-2">{new Date(l.toDate).toLocaleDateString('en-IN')}</td>
+                    <td className="px-4 py-2 text-right">{l.halfDay ? '0.5' : l.days}</td>
+                    <td className="px-4 py-2">
+                      <ApprovalStatusBadge status={l.status} />
+                    </td>
+                    <td className="px-4 py-2 max-w-[14rem] truncate text-muted-foreground">
+                      {l.reason || '—'}
+                    </td>
+                  </tr>
+                ))}
+                {myHistoryRows.length === 0 && (
+                  <tr>
+                    <td colSpan={6}>
+                      <EmptyState
+                        title="No leave applications"
+                        description={
+                          historyView === 'all'
+                            ? 'Leaves you apply for will show here with approval status.'
+                            : 'No leaves match this status.'
+                        }
+                        illustration="person-wait"
+                        illustrationSize="sm"
+                      />
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </PanelCard>
       )}
 
       {tab === 'inbox' && canManage && (
