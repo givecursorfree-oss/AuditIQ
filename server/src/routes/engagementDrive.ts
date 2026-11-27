@@ -8,6 +8,7 @@ import {
   getLinkableFolderMeta,
   mapDriveApiError,
   parseGoogleDriveFolderId,
+  syncEngagementDriveTrees,
   syncSelectedDriveFilesToEngagement,
   type DriveLinkKind,
 } from '../lib/driveSync.js';
@@ -283,6 +284,30 @@ router.post(
       logger.error('Send Drive files for review error', { error: (err as Error).message });
       const mapped = mapDriveApiError(err);
       res.status(mapped.status).json({ error: mapped.error });
+    }
+  }
+);
+
+// POST /api/engagements/:id/drive-folders/sync — pull all linked folders now (background)
+router.post(
+  '/sync',
+  authenticate,
+  authorize(...DRIVE_MANAGERS),
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const engagementId = String(req.params.id);
+      const eng = await loadEngagementForFirm(engagementId, req.user!.firmId!);
+      if (!eng) {
+        res.status(404).json({ error: 'Engagement not found' });
+        return;
+      }
+      void syncEngagementDriveTrees(engagementId).catch((err) =>
+        logger.warn('Manual engagement Drive sync failed', { engagementId, error: (err as Error).message })
+      );
+      res.status(202).json({ message: 'Drive sync started' });
+    } catch (err) {
+      logger.error('Start engagement Drive sync error', { error: (err as Error).message });
+      res.status(500).json({ error: 'Failed to start Drive sync' });
     }
   }
 );

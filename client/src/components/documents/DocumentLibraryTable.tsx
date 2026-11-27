@@ -22,6 +22,8 @@ type DocumentLibraryTableProps = {
   onToggleVisibility: (doc: Document) => void;
   onOcr?: (doc: Document) => void;
   onDelete: (id: string) => void;
+  /** Hides row actions (Drive-synced files are managed in Google Drive). */
+  readOnly?: boolean;
 };
 
 function isPdfDoc(doc: Document): boolean {
@@ -38,6 +40,7 @@ export default function DocumentLibraryTable({
   onToggleVisibility,
   onOcr,
   onDelete,
+  readOnly = false,
 }: DocumentLibraryTableProps) {
   if (viewMode === 'grid') {
     return (
@@ -94,19 +97,21 @@ export default function DocumentLibraryTable({
                   </span>
                 )}
               </div>
-              <div className="absolute top-2 right-2 z-10">
-                <DocumentActionsMenu
-                  canPreview={canPreview}
-                  isFirmPublic={doc.visibility === 'FIRM'}
-                  onPreview={() => onPreview(doc)}
-                  onDownload={() => onDownload(doc.id, doc.originalName)}
-                  onDetails={() => onPreview(doc)}
-                  onVersionHistory={() => onVersionHistory(doc)}
-                  onToggleVisibility={() => void onToggleVisibility(doc)}
-                  onOcr={onOcr && isPdfDoc(doc) ? () => onOcr(doc) : undefined}
-                  onDelete={() => void onDelete(doc.id)}
-                />
-              </div>
+              {!readOnly && (
+                <div className="absolute top-2 right-2 z-10">
+                  <DocumentActionsMenu
+                    canPreview={canPreview}
+                    isFirmPublic={doc.visibility === 'FIRM'}
+                    onPreview={() => onPreview(doc)}
+                    onDownload={() => onDownload(doc.id, doc.originalName)}
+                    onDetails={() => onPreview(doc)}
+                    onVersionHistory={() => onVersionHistory(doc)}
+                    onToggleVisibility={() => void onToggleVisibility(doc)}
+                    onOcr={onOcr && isPdfDoc(doc) ? () => onOcr(doc) : undefined}
+                    onDelete={() => void onDelete(doc.id)}
+                  />
+                </div>
+              )}
               <div className="p-2.5">
                 <p className="text-xs font-medium text-foreground truncate leading-tight" title={doc.originalName}>
                   {doc.originalName}
@@ -196,17 +201,19 @@ export default function DocumentLibraryTable({
             <span className="text-xs text-muted-foreground text-center">v{doc.version}</span>
             <span className="text-xs text-muted-foreground">{timeAgo(doc.createdAt)}</span>
             <div className="relative flex items-center justify-center">
-              <DocumentActionsMenu
-                canPreview={canPreview}
-                isFirmPublic={doc.visibility === 'FIRM'}
-                onPreview={() => onPreview(doc)}
-                onDownload={() => onDownload(doc.id, doc.originalName)}
-                onVersionHistory={() => onVersionHistory(doc)}
-                onToggleVisibility={() => void onToggleVisibility(doc)}
-                onOcr={onOcr && isPdfDoc(doc) ? () => onOcr(doc) : undefined}
-                onDelete={() => void onDelete(doc.id)}
-                triggerClassName="opacity-100"
-              />
+              {!readOnly && (
+                <DocumentActionsMenu
+                  canPreview={canPreview}
+                  isFirmPublic={doc.visibility === 'FIRM'}
+                  onPreview={() => onPreview(doc)}
+                  onDownload={() => onDownload(doc.id, doc.originalName)}
+                  onVersionHistory={() => onVersionHistory(doc)}
+                  onToggleVisibility={() => void onToggleVisibility(doc)}
+                  onOcr={onOcr && isPdfDoc(doc) ? () => onOcr(doc) : undefined}
+                  onDelete={() => void onDelete(doc.id)}
+                  triggerClassName="opacity-100"
+                />
+              )}
             </div>
           </div>
         );

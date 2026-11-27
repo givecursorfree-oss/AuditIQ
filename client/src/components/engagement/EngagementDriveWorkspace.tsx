@@ -15,6 +15,7 @@ import {
 import api from '../../services/api';
 import type { DriveBrowseItem, DriveLinkKind, EngagementDriveFolder, GoogleDriveStatus } from '../../types';
 import { PanelCard } from '../layout/PanelCard';
+import EngagementDriveFiles from './EngagementDriveFiles';
 import { Button } from '@/components/ui/button';
 import { formatApiError } from '@/lib/apiErrors';
 
@@ -370,34 +371,12 @@ export default function EngagementDriveWorkspace({
         ? 'My Drive / shared folders'
         : ['My Drive', ...browseStack.map((s) => s.name)].join(' / ');
 
-  if (view === 'files') {
-    if (!status) {
-      return (
-        <PanelCard title="Drive files">
-          <p className="text-sm text-muted-foreground">Loading…</p>
-        </PanelCard>
-      );
-    }
-    if (!primary) {
-      return (
-        <PanelCard title="Drive files">
-          <p className="text-sm text-muted-foreground">No primary folder linked. Link one in the Drive tab.</p>
-        </PanelCard>
-      );
-    }
-    if (!browseReady) {
-      return (
-        <PanelCard title="Drive files">
-          <p className="text-sm text-destructive">
-            Connect Google Drive (Documents) to browse and send files from this folder.
-          </p>
-        </PanelCard>
-      );
-    }
-  }
-
   return (
     <div className="space-y-4">
+      {view === 'files' && (
+        <EngagementDriveFiles engagementId={engagementId} canSync={canManageDrive && links.length > 0} />
+      )}
+
       {view === 'setup' && (
       <PanelCard title="Drive storage">
         <p className="text-sm text-muted-foreground mb-3">
@@ -518,7 +497,7 @@ export default function EngagementDriveWorkspace({
       )}
 
       {view === 'files' && primary && browseReady && (
-        <PanelCard title="Workspace files">
+        <PanelCard title="Browse and send for review">
           <p className="text-sm text-muted-foreground mb-2">
             Contents of <span className="text-foreground font-medium">{primary.name}</span>
             {' — '}
