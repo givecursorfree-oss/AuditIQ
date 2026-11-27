@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Cookie } from '@phosphor-icons/react';
+import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
 import {
   applyConsent,
@@ -135,6 +136,7 @@ function Toggle({
 }
 
 export default function CookieConsentBanner() {
+  const { user } = useAuth();
   const props = DEFAULT_PROPS;
   const [ready, setReady] = useState(false);
   const [bannerVisible, setBannerVisible] = useState(false);
@@ -274,17 +276,16 @@ export default function CookieConsentBanner() {
     saveConsent(next);
   }, [saveConsent, scanAndStoreScripts]);
 
-  if (!ready) return null;
+  if (!ready || user?.mustChangePassword) return null;
 
   const panel = bannerVisible ? (
     <div
       className={cn(
-        'fixed z-[999999] w-[min(100%-2rem,28rem)] rounded-[20px] border border-black/12 bg-white p-[22px] text-zinc-900 shadow-[0_20px_50px_-24px_rgba(0,0,0,0.45)] transition-all duration-300',
+        'fixed z-40 w-[min(100%-2rem,28rem)] rounded-[20px] border border-black/12 bg-white p-[22px] text-zinc-900 shadow-[0_20px_50px_-24px_rgba(0,0,0,0.45)] transition-all duration-300',
         'bottom-4 left-1/2 -translate-x-1/2 sm:bottom-6',
         mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
       )}
       role="dialog"
-      aria-modal="true"
       aria-labelledby="cookie-consent-title"
     >
       {view === 'banner' ? (
@@ -378,7 +379,7 @@ export default function CookieConsentBanner() {
         onClick={openSettings}
         aria-label={props.floatingButton.label}
         className={cn(
-          'fixed z-[999998] flex items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg transition hover:scale-105',
+          'fixed z-40 flex items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg transition hover:scale-105',
           props.floatingButton.position === 'bottomLeft' ? 'bottom-4 left-4' : 'bottom-4 right-4'
         )}
         style={{

@@ -78,7 +78,7 @@ export function MandatoryPasswordChangeModal() {
   return (
     <Dialog open={isOpen}>
       <DialogContent
-        className="sm:max-w-md [&>button]:hidden"
+        className="sm:max-w-md max-h-[90vh] overflow-y-auto [&>button]:hidden"
         onInteractOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => e.preventDefault()}
       >
