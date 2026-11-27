@@ -385,28 +385,36 @@ router.post(
       return;
     }
 
-    if (!canRoleMoveToStep(req.user!.role, toCode, templateId)) {
-      res.status(403).json({
-        error: `Your role cannot move engagements to "${stepDef.label}". This step is owned by ${stepDef.ownerTier}.`,
+    const toIdx = meta.stepCodes.indexOf(toCode);
+    const isRevert = toIdx >= 0 && toIdx < meta.currentIndex;
+    const isManagerPlus = ['Partner', 'Admin', 'Manager'].includes(req.user!.role);
+
+    if (!(isRevert && isManagerPlus)) {
+      if (!canRoleMoveToStep(req.user!.role, toCode, templateId)) {
+        res.status(403).json({
+          error: `Your role cannot move engagements to "${stepDef.label}". This step is owned by ${stepDef.ownerTier}.`,
+        });
+        return;
+      }
+
+      const actor = await prisma.user.findUnique({
+        where: { id: req.user!.id },
+        select: { hierarchyLevel: { select: { code: true } } },
       });
-      return;
+      if (!canUserMoveToStep(req.user!.role, actor?.hierarchyLevel?.code, toCode, templateId)) {
+        res.status(403).json({
+          error: `Your grade cannot move engagements to "${stepDef.label}". Senior executive check requires a Senior Audit Executive (or Manager/Partner).`,
+        });
+        return;
+      }
     }
 
-    const actor = await prisma.user.findUnique({
-      where: { id: req.user!.id },
-      select: { hierarchyLevel: { select: { code: true } } },
-    });
-    if (!canUserMoveToStep(req.user!.role, actor?.hierarchyLevel?.code, toCode, templateId)) {
-      res.status(403).json({
-        error: `Your grade cannot move engagements to "${stepDef.label}". Senior executive check requires a Senior Audit Executive (or Manager/Partner).`,
-      });
-      return;
-    }
-
-    const gatingResult = await checkWorkflowGating(eng.id, eng, toCode, templateId);
-    if (!gatingResult.allowed) {
-      res.status(400).json({ error: gatingResult.blockers.join('; '), blockers: gatingResult.blockers });
-      return;
+    if (!isRevert) {
+      const gatingResult = await checkWorkflowGating(eng.id, eng, toCode, templateId);
+      if (!gatingResult.allowed) {
+        res.status(400).json({ error: gatingResult.blockers.join('; '), blockers: gatingResult.blockers });
+        return;
+      }
     }
 
     const storedStage = stageCodeForStorage(toCode, templateId);
@@ -615,6 +623,7 @@ router.get('/:id/can-move', async (req: AuthRequest, res: Response): Promise<voi
     }
 
     const templateId = resolveTemplateId(eng);
+    const meta = getEngagementWorkflowMeta(eng);
     const toCode = parseStoredStageToCode(toStage, templateId);
     const stepDef = WORKFLOW_TEMPLATES[templateId].steps.find((s) => s.code === toCode);
     if (!stepDef) {
@@ -622,17 +631,25 @@ router.get('/:id/can-move', async (req: AuthRequest, res: Response): Promise<voi
       return;
     }
 
+    const toIdx = meta.stepCodes.indexOf(toCode);
+    const isRevert = toIdx >= 0 && toIdx < meta.currentIndex;
+    const isManagerPlus = ['Partner', 'Admin', 'Manager'].includes(req.user!.role);
+
     const actor = await prisma.user.findUnique({
       where: { id: req.user!.id },
       select: { hierarchyLevel: { select: { code: true } } },
     });
-    const roleAllowed = canUserMoveToStep(
-      req.user!.role,
-      actor?.hierarchyLevel?.code,
-      toCode,
-      templateId
-    );
-    const gatingResult = await checkWorkflowGating(eng.id, eng, toCode, templateId);
+    const roleAllowed =
+      (isRevert && isManagerPlus) ||
+      canUserMoveToStep(
+        req.user!.role,
+        actor?.hierarchyLevel?.code,
+        toCode,
+        templateId
+      );
+    const gatingResult = isRevert
+      ? { allowed: true, blockers: [] as string[] }
+      : await checkWorkflowGating(eng.id, eng, toCode, templateId);
 
     const allBlockers = [...gatingResult.blockers];
     if (!roleAllowed) {
@@ -644,6 +661,7 @@ router.get('/:id/can-move', async (req: AuthRequest, res: Response): Promise<voi
       blockers: allBlockers,
       currentStage: eng.currentStage,
       toStage: stepDef.label,
+      isRevert,
     });
   } catch (err) {
     logger.error('Can-move check error', { error: (err as Error).message });

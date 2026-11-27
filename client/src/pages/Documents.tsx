@@ -20,7 +20,6 @@ import api from '@/services/api';
 import type { Document, GoogleDriveStatus } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { isPrivilegedRole } from '@/lib/permissions';
-import SearchStatusBanner from '@/components/SearchStatusBanner';
 import { EmptyState, LoadingCenter } from '@/components/layout/StatePanels';
 import { ErrorBanner } from '@/components/layout/ErrorBanner';
 import GoogleDrivePanel from '@/components/GoogleDrivePanel';
@@ -381,8 +380,6 @@ export default function Documents() {
           </>
         )}
       </div>
-
-      <SearchStatusBanner />
 
       {driveToast && (
         <p className="text-sm text-foreground-secondary rounded-lg border border-border bg-surface-muted px-3 py-2">

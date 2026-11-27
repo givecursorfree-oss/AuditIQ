@@ -33,7 +33,7 @@ export default function PipelineTracker({
         {steps.map((step, idx) => {
           const isCompleted = completedSet.has(step.code) || idx < currentIdx;
           const isActive = step.code === currentStageCode;
-          const isClickable = Boolean(onStageClick) && (isCompleted || isActive);
+          const isClickable = Boolean(onStageClick) && !isActive;
 
           return (
             <div key={step.code} className="flex items-center">
@@ -46,14 +46,13 @@ export default function PipelineTracker({
                   isClickable && 'cursor-pointer',
                   !isClickable && 'cursor-default'
                 )}
-                title={step.label}
               >
                 <div
                   className={cn(
                     'flex size-6 sm:size-7 items-center justify-center rounded-full border-2 text-[10px] font-semibold transition-colors',
-                    isCompleted && 'border-teal-500 bg-teal-500 text-white',
+                    isCompleted && 'border-teal-500 bg-teal-500 text-white group-hover:bg-teal-600',
                     isActive && !isCompleted && 'border-amber-500 bg-amber-500 text-white ring-2 ring-amber-500/30',
-                    !isCompleted && !isActive && 'border-border bg-muted text-foreground-muted'
+                    !isCompleted && !isActive && 'border-border bg-muted text-foreground-muted group-hover:border-foreground/50 group-hover:text-foreground'
                   )}
                 >
                   {isCompleted ? (

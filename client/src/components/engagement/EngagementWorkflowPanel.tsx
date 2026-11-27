@@ -113,22 +113,25 @@ export default function EngagementWorkflowPanel({
   }
 
   const completedCodes = meta.stepCodes.slice(0, meta.currentIndex);
+  const canMoveStage = Boolean(
+    user && ['Partner', 'Admin', 'Manager', 'Staff', 'Intern', 'Accounts'].includes(user.role)
+  );
+  const targetIdx = targetStage ? meta.stepCodes.indexOf(targetStage.code) : -1;
+  const isRevert = targetIdx >= 0 && targetIdx < meta.currentIndex;
 
   return (
     <div className="space-y-4">
       <PanelCard title="Pipeline">
         <p className="text-xs text-muted-foreground mb-3">
           Current stage: <strong className="text-foreground">{meta.currentLabel}</strong>
-          {user && ['Partner', 'Admin', 'Manager', 'Staff'].includes(user.role) && (
-            <span> — click a stage to advance</span>
-          )}
+          {canMoveStage && <span> — click a stage to advance or revert</span>}
         </p>
         <PipelineTracker
           steps={meta.steps}
           currentStageCode={meta.currentCode}
           completedStageCodes={completedCodes}
           dataRequestPercent={dataRequestPercent}
-          onStageClick={(step) => void openAdvance(step)}
+          onStageClick={canMoveStage ? (step) => void openAdvance(step) : undefined}
         />
       </PanelCard>
 
@@ -139,9 +142,13 @@ export default function EngagementWorkflowPanel({
       <Dialog open={!!targetStage} onOpenChange={(o) => !o && setTargetStage(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Advance to {targetStage?.label}</DialogTitle>
+            <DialogTitle>
+              {isRevert ? `Revert to ${targetStage?.label}` : `Advance to ${targetStage?.label}`}
+            </DialogTitle>
             <DialogDescription>
-              Confirm the stage change. Blockers must be resolved before advancing.
+              {isRevert
+                ? 'Confirm reverting this engagement to an earlier stage.'
+                : 'Confirm the stage change. Blockers must be resolved before advancing.'}
             </DialogDescription>
           </DialogHeader>
           {blockers.length > 0 && (
@@ -162,8 +169,8 @@ export default function EngagementWorkflowPanel({
             <Button variant="outline" onClick={() => setTargetStage(null)}>
               Cancel
             </Button>
-            <Button onClick={() => void confirmMove()} disabled={submitting}>
-              {submitting ? 'Saving…' : 'Confirm'}
+            <Button onClick={() => void confirmMove()} disabled={submitting || blockers.length > 0}>
+              {submitting ? 'Saving…' : isRevert ? 'Revert' : 'Advance'}
             </Button>
           </DialogFooter>
         </DialogContent>
