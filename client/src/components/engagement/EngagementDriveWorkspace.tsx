@@ -42,10 +42,12 @@ export default function EngagementDriveWorkspace({
   engagementId,
   engagementTitle,
   canManageDrive,
+  view = 'setup',
 }: {
   engagementId: string;
   engagementTitle: string;
   canManageDrive: boolean;
+  view?: 'setup' | 'files';
 }) {
   const [status, setStatus] = useState<GoogleDriveStatus | null>(null);
   const [links, setLinks] = useState<EngagementDriveFolder[]>([]);
@@ -368,8 +370,35 @@ export default function EngagementDriveWorkspace({
         ? 'My Drive / shared folders'
         : ['My Drive', ...browseStack.map((s) => s.name)].join(' / ');
 
+  if (view === 'files') {
+    if (!status) {
+      return (
+        <PanelCard title="Drive files">
+          <p className="text-sm text-muted-foreground">Loading…</p>
+        </PanelCard>
+      );
+    }
+    if (!primary) {
+      return (
+        <PanelCard title="Drive files">
+          <p className="text-sm text-muted-foreground">No primary folder linked. Link one in the Drive tab.</p>
+        </PanelCard>
+      );
+    }
+    if (!browseReady) {
+      return (
+        <PanelCard title="Drive files">
+          <p className="text-sm text-destructive">
+            Connect Google Drive (Documents) to browse and send files from this folder.
+          </p>
+        </PanelCard>
+      );
+    }
+  }
+
   return (
     <div className="space-y-4">
+      {view === 'setup' && (
       <PanelCard title="Drive storage">
         <p className="text-sm text-muted-foreground mb-3">
           <span className="text-foreground font-medium">{engagementTitle}</span>
@@ -486,8 +515,9 @@ export default function EngagementDriveWorkspace({
           </ul>
         )}
       </PanelCard>
+      )}
 
-      {primary && browseReady && (
+      {view === 'files' && primary && browseReady && (
         <PanelCard title="Workspace files">
           <p className="text-sm text-muted-foreground mb-2">
             Contents of <span className="text-foreground font-medium">{primary.name}</span>
@@ -606,15 +636,7 @@ export default function EngagementDriveWorkspace({
         </PanelCard>
       )}
 
-      {primary && status?.connected && !browseReady && (
-        <PanelCard title="Workspace files">
-          <p className="text-sm text-destructive">
-            Connect Google Drive (Documents) to browse and send files from this folder.
-          </p>
-        </PanelCard>
-      )}
-
-      {canManageDrive && status?.connected && !browseReady && (
+      {view === 'setup' && canManageDrive && status?.connected && !browseReady && (
         <PanelCard title="Browse Drive">
           <p className="text-sm text-destructive">
             {browseError ||
@@ -623,7 +645,7 @@ export default function EngagementDriveWorkspace({
         </PanelCard>
       )}
 
-      {canManageDrive && browseReady && (
+      {view === 'setup' && canManageDrive && browseReady && (
         <PanelCard title="Connect storage">
           <div className="flex gap-2 mb-3">
             <Button

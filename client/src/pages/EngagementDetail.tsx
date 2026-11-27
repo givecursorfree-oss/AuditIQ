@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   Buildings, FileText, Calendar,
-  Sparkle, Receipt, ShareNetwork, ChatCircle, GitBranch, CloudArrowUp,
+  Sparkle, Receipt, ShareNetwork, ChatCircle, GitBranch, CloudArrowUp, FolderOpen,
 } from '@phosphor-icons/react';
 import api from '../services/api';
 import { appAlert, appConfirm } from '../context/AppDialogContext';
@@ -98,10 +98,10 @@ interface CommandCenter {
 }
 
 
-type EngagementTab = 'drive' | 'overview' | 'documents' | 'queries' | 'el' | 'timelog';
+type EngagementTab = 'drive' | 'files' | 'overview' | 'documents' | 'queries' | 'el' | 'timelog';
 
 const ENGAGEMENT_TABS = new Set<string>([
-  'drive', 'overview', 'documents', 'queries', 'el', 'timelog',
+  'drive', 'files', 'overview', 'documents', 'queries', 'el', 'timelog',
   // legacy URL aliases
   'workflow', 'tasks', 'submissions', 'kyc', 'checklist', 'history',
 ]);
@@ -517,6 +517,7 @@ export default function EngagementDetail() {
         ariaLabel="Engagement sections"
         tabs={[
           { key: 'drive', label: 'Drive', icon: CloudArrowUp },
+          { key: 'files', label: 'Drive files', icon: FolderOpen },
           { key: 'overview', label: 'Scope & team', icon: Sparkle },
           { key: 'documents', label: 'Client docs', icon: FileText, badge: pendingClientDocs },
           { key: 'timelog', label: 'Time log', icon: Receipt },
@@ -533,6 +534,16 @@ export default function EngagementDetail() {
           engagementId={id!}
           engagementTitle={eng!.title}
           canManageDrive={!!isManagerOrAbove}
+          view="setup"
+        />
+      </AccessibleTabPanel>
+
+      <AccessibleTabPanel id="engagement-panel-files" labelledBy="engagement-tab-files" hidden={tab !== 'files' || !id || !eng}>
+        <EngagementDriveWorkspace
+          engagementId={id!}
+          engagementTitle={eng!.title}
+          canManageDrive={!!isManagerOrAbove}
+          view="files"
         />
       </AccessibleTabPanel>
 
