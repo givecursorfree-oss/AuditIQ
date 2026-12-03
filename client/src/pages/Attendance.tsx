@@ -69,6 +69,7 @@ export default function AttendancePage() {
   const [exportFrom, setExportFrom] = useState(() => defaultExportRange().from);
   const [exportTo, setExportTo] = useState(() => defaultExportRange().to);
   const [selectedDate, setSelectedDate] = useState('');
+  const [historyScope, setHistoryScope] = useState<'month' | 'all'>('month');
   const [statusFilter, setStatusFilter] = useState('all');
   const [locationFilter, setLocationFilter] = useState('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -115,9 +116,12 @@ export default function AttendancePage() {
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      const attendanceQuery = selectedDate
-        ? `?date=${encodeURIComponent(selectedDate)}`
-        : `?month=${curYear}-${String(curMonth).padStart(2, '0')}`;
+      const attendanceQuery =
+        historyScope === 'all' && !selectedDate
+          ? '?mine=1'
+          : selectedDate
+            ? `?date=${encodeURIComponent(selectedDate)}`
+            : `?month=${curYear}-${String(curMonth).padStart(2, '0')}`;
       const [attRes, summaryRes, balanceRes] = await Promise.all([
         api.get<Attendance[]>(`/attendance${attendanceQuery}`),
         api.get(`/attendance/summary?month=${curYear}-${String(curMonth).padStart(2, '0')}`),
@@ -160,7 +164,7 @@ export default function AttendancePage() {
     } finally {
       setLoading(false);
     }
-  }, [curMonth, curYear, selectedDate]);
+  }, [curMonth, curYear, selectedDate, historyScope]);
 
   useEffect(() => {
     void fetchAll();
@@ -700,6 +704,32 @@ export default function AttendancePage() {
         title="History"
         action={
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center rounded-md border border-border p-0.5" role="group" aria-label="Attendance history range">
+              <Button
+                type="button"
+                size="sm"
+                variant={historyScope === 'month' ? 'default' : 'ghost'}
+                aria-pressed={historyScope === 'month'}
+                onClick={() => {
+                  setHistoryScope('month');
+                  setSelectedDate('');
+                }}
+              >
+                Month
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={historyScope === 'all' ? 'default' : 'ghost'}
+                aria-pressed={historyScope === 'all'}
+                onClick={() => {
+                  setHistoryScope('all');
+                  setSelectedDate('');
+                }}
+              >
+                All my records
+              </Button>
+            </div>
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Calendar size={14} />
               <input
@@ -709,6 +739,7 @@ export default function AttendancePage() {
                   const value = e.target.value;
                   setSelectedDate(value);
                   if (value) {
+                    setHistoryScope('month');
                     const [year, month] = value.split('-').map(Number);
                     setCalendarMonth({ year, month });
                   }
@@ -844,7 +875,9 @@ export default function AttendancePage() {
                 title={records.length === 0 ? 'No attendance records' : 'No matching records'}
                 description={
                   records.length === 0
-                    ? 'Attendance for this period will show here.'
+                    ? historyScope === 'all'
+                      ? 'Your attendance records from day 1 will show here.'
+                      : 'Attendance for this period will show here.'
                     : 'Try another filter or clear filters.'
                 }
                 illustration={records.length === 0 ? 'person-wait' : 'person-search'}

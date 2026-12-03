@@ -169,14 +169,15 @@ router.get('/me/today', async (req: AuthRequest, res: Response): Promise<void> =
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
-// GET /api/attendance — list attendance records
+// GET /api/attendance — list attendance records. ?mine=1 forces own records (all history when no date/month given)
 router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { userId, date, month, from, to } = req.query;
+    const mineOnly = String(req.query.mine || '') === '1' || String(req.query.mine || '') === 'true';
     const where: Record<string, unknown> = { userId: req.user!.id };
 
-    // Partners / Managers / Admin / HR see firm-wide attendance
-    if (canViewFirmAttendance(req.user!.role)) {
+    // Partners / Managers / Admin / HR see firm-wide attendance unless viewing their own
+    if (!mineOnly && canViewFirmAttendance(req.user!.role)) {
       if (!req.user!.firmId) {
         res.status(400).json({ error: 'Your account is not linked to a firm' });
         return;
