@@ -74,13 +74,14 @@ export default function EngagementWorkflowPanel({
     setError('');
     setBlockers([]);
     try {
-      const { data } = await api.get<{ allowed: boolean; blockers: string[] }>(
-        `/engagement-stages/${engagementId}/can-move`,
-        { params: { toStage: step.label } }
-      );
-      setBlockers(data.blockers ?? []);
-      if (!data.allowed && data.blockers?.length) {
-        setError(data.blockers.join(' '));
+      const { data } = await api.get<{
+        allowed: boolean;
+        blockers: string[];
+        warnings?: string[];
+      }>(`/engagement-stages/${engagementId}/can-move`, { params: { toStage: step.label } });
+      setBlockers(data.warnings ?? []);
+      if (!data.allowed) {
+        setError(data.blockers?.join(' ') || 'You cannot move to this stage.');
       }
     } catch {
       /* proceed — server validates on move */
@@ -148,7 +149,9 @@ export default function EngagementWorkflowPanel({
             <DialogDescription>
               {isRevert
                 ? 'Confirm reverting this engagement to an earlier stage.'
-                : 'Confirm the stage change. Blockers must be resolved before advancing.'}
+                : blockers.length > 0
+                  ? 'You can still advance. The items below are warnings.'
+                  : 'Confirm the stage change.'}
             </DialogDescription>
           </DialogHeader>
           {blockers.length > 0 && (
@@ -169,7 +172,7 @@ export default function EngagementWorkflowPanel({
             <Button variant="outline" onClick={() => setTargetStage(null)}>
               Cancel
             </Button>
-            <Button onClick={() => void confirmMove()} disabled={submitting || blockers.length > 0}>
+            <Button onClick={() => void confirmMove()} disabled={submitting || Boolean(error)}>
               {submitting ? 'Saving…' : isRevert ? 'Revert' : 'Advance'}
             </Button>
           </DialogFooter>

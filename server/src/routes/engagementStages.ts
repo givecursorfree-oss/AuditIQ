@@ -409,14 +409,7 @@ router.post(
       }
     }
 
-    if (!isRevert) {
-      const gatingResult = await checkWorkflowGating(eng.id, eng, toCode, templateId);
-      if (!gatingResult.allowed) {
-        res.status(400).json({ error: gatingResult.blockers.join('; '), blockers: gatingResult.blockers });
-        return;
-      }
-    }
-
+    // Checklist / UDIN / document gates are warnings. Role gates above still block.
     const storedStage = stageCodeForStorage(toCode, templateId);
     const data: Record<string, unknown> = { currentStage: storedStage };
     if (body.udin) data.udin = body.udin;
@@ -651,14 +644,14 @@ router.get('/:id/can-move', async (req: AuthRequest, res: Response): Promise<voi
       ? { allowed: true, blockers: [] as string[] }
       : await checkWorkflowGating(eng.id, eng, toCode, templateId);
 
-    const allBlockers = [...gatingResult.blockers];
-    if (!roleAllowed) {
-      allBlockers.unshift(`Your grade cannot move engagements to "${stepDef.label}".`);
-    }
+    const roleBlockers = roleAllowed
+      ? []
+      : [`Your grade cannot move engagements to "${stepDef.label}".`];
 
     res.json({
-      allowed: roleAllowed && gatingResult.allowed,
-      blockers: allBlockers,
+      allowed: roleAllowed,
+      blockers: roleBlockers,
+      warnings: gatingResult.blockers,
       currentStage: eng.currentStage,
       toStage: stepDef.label,
       isRevert,
