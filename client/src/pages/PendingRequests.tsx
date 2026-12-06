@@ -275,7 +275,7 @@ export default function PendingRequests() {
 
         title="Client Requests"
 
-        description="MKD service requests — approve, then generate engagement letter before team assignment"
+        description="Review MKD service requests and generate engagement letters"
 
       />
 

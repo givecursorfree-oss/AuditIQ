@@ -56,7 +56,7 @@ export function approveCreateButtonLabel(count: number, loading = false): string
 }
 
 export function approveConfirmMessage(clientName: string, count: number): string {
-  return `Create ${pluralizeEngagements(count)} for ${clientName}? Next: generate and send the engagement letter before team assignment.`;
+  return `Create ${pluralizeEngagements(count)} for ${clientName}?`;
 }
 
 export function requestStatusBadgeVariant(status: string): StatusBadgeVariant {

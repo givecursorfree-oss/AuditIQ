@@ -98,7 +98,7 @@ router.post('/engagement-requests', async (req: AuthRequest, res: Response): Pro
     await notifyClientPortalUsers(clientId, {
       title: 'Request submitted',
       message:
-        'Your service request has been submitted. The firm will review it and send an engagement letter before assigning your team.',
+        'Your service request has been submitted. The firm will review it and send an engagement letter.',
       link: '/client/dashboard',
       type: 'success',
     }).catch(() => {});
@@ -106,7 +106,7 @@ router.post('/engagement-requests', async (req: AuthRequest, res: Response): Pro
     res.status(201).json({
       ...request,
       message:
-        'Your service request has been submitted. The firm will review it and send an engagement letter before assigning your team.',
+        'Your service request has been submitted. The firm will review it and send an engagement letter.',
     });
   } catch (err) {
     logger.error('Client engagement request error', { error: (err as Error).message });

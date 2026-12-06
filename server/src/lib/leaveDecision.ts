@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import prisma from './prisma.js';
 import { isFinalLeaveApproverEmail } from './leaveNotify.js';
 
@@ -58,7 +59,8 @@ export async function applyLeaveDecision(input: {
     return { ok: false, status: 403, error: 'You cannot approve your own leave' };
   }
 
-  const data: Record<string, unknown> = { approverId: input.actorId };
+  const data: Prisma.LeaveRequestUpdateManyMutationInput = {};
+  const counterUpdate: Prisma.ArticleshipRecordUpdateManyMutationInput = {};
 
   if (input.status === 'Manager Approved') {
     if (!canManagerApproveLeave(input.actorRole)) {
@@ -85,16 +87,10 @@ export async function applyLeaveDecision(input: {
     data.partnerApprovedAt = new Date();
     data.partnerApprovedBy = input.actorId;
 
-    const counterUpdate: Record<string, unknown> = {};
     if (leave.type === 'Exam') counterUpdate.examLeaveUsed = { increment: leave.days };
     else if (leave.type === 'Casual') counterUpdate.casualLeaveUsed = { increment: leave.days };
     else if (leave.type === 'Sick') counterUpdate.sickLeaveUsed = { increment: leave.days };
 
-    if (Object.keys(counterUpdate).length > 0) {
-      await prisma.articleshipRecord
-        .update({ where: { userId: leave.userId }, data: counterUpdate })
-        .catch(() => null);
-    }
   } else {
     if (!canManagerApproveLeave(input.actorRole)) {
       return { ok: false, status: 403, error: 'Only Manager, HR, or above can reject' };
@@ -112,35 +108,49 @@ export async function applyLeaveDecision(input: {
     data.rejectionReason = input.rejectionReason;
   }
 
-  const updated = await prisma.leaveRequest.update({ where: { id: leave.id }, data });
-
+  const status = input.status;
   const notifTitle =
-    updated.status === 'Approved'
+    status === 'Approved'
       ? 'Leave sanctioned'
-      : updated.status === 'Rejected'
+      : status === 'Rejected'
         ? 'Leave rejected'
         : 'Leave updated';
   const notifMessage =
-    updated.status === 'Approved'
+    status === 'Approved'
       ? `Your ${leave.type} leave (${leave.days} day${leave.days > 1 ? 's' : ''}) has been sanctioned.`
-      : updated.status === 'Rejected'
+      : status === 'Rejected'
         ? `Your ${leave.type} leave (${leave.days} day${leave.days > 1 ? 's' : ''}) was rejected.`
-        : `Your ${leave.type} leave (${leave.days} day${leave.days > 1 ? 's' : ''}) was updated to ${updated.status}.`;
+        : `Your ${leave.type} leave (${leave.days} day${leave.days > 1 ? 's' : ''}) was updated to ${status}.`;
 
-  await prisma.notification.create({
-    data: {
-      userId: leave.userId,
-      title: notifTitle,
-      message: notifMessage,
-      type: updated.status === 'Approved' ? 'success' : updated.status === 'Rejected' ? 'danger' : 'info',
-    },
+  const applied = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.leaveRequest.updateMany({
+      where: { id: leave.id, status: leave.status },
+      data: { ...data, approverId: input.actorId },
+    });
+    if (count === 0) return false;
+    if (Object.keys(counterUpdate).length > 0) {
+      await tx.articleshipRecord.updateMany({
+        where: { userId: leave.userId },
+        data: counterUpdate,
+      });
+    }
+    await tx.notification.create({
+      data: {
+        userId: leave.userId,
+        title: notifTitle,
+        message: notifMessage,
+        type: status === 'Approved' ? 'success' : status === 'Rejected' ? 'danger' : 'info',
+      },
+    });
+    return true;
   });
+  if (!applied) return { ok: false, status: 409, error: 'Leave status changed. Refresh and try again.' };
 
   return {
     ok: true,
     leave: {
-      id: updated.id,
-      status: updated.status,
+      id: leave.id,
+      status,
       type: leave.type,
       days: leave.days,
       userId: leave.userId,

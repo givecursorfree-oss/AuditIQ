@@ -29,7 +29,8 @@ export interface ClientRequestRepository {
   approveWithEngagements(
     requestId: string,
     reviewerId: string,
-    engagements: CreateEngagementFromRequestInput[]
+    engagements: CreateEngagementFromRequestInput[],
+    firmId: string
   ): Promise<Engagement[]>;
   reject(requestId: string, firmId: string, reviewerId: string, reason: string | null): Promise<void>;
 }

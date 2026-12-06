@@ -7,6 +7,7 @@ import {
 import type { MkdWorkflowDeps } from '../repositories/index.js';
 import { mkdWorkflowDeps } from '../repositories/index.js';
 import { notifyClientPortalUsers } from '../lib/clientScope.js';
+import logger from '../lib/logger.js';
 import { generateEngagementLetter } from './engagementLetterWorkflow.js';
 import type { CreateEngagementFromRequestInput } from '../repositories/ports.js';
 import { UseCaseError } from './errors.js';
@@ -65,20 +66,25 @@ export async function approveClientRequest(
   const engagements = await deps.clientRequests.approveWithEngagements(
     request.id,
     input.reviewerId,
-    engagementPayloads
+    engagementPayloads,
+    input.firmId
   );
 
   const primaryEngagementId = engagements[0]?.id;
   const serviceCount = engagements.length;
 
-  await deps.notifications.notifyFirmPartners({
-    firmId: request.firmId,
-    title: 'Request approved — generate engagement letter',
-    message: `${request.client.name}: ${serviceCount} engagement(s) created. Generate and send the engagement letter before team assignment.`,
-    link: primaryEngagementId
-      ? `/engagements/${primaryEngagementId}/letter`
-      : `/requests/${request.id}`,
-  });
+  try {
+    await deps.notifications.notifyFirmPartners({
+      firmId: request.firmId,
+      title: 'Request approved — generate engagement letter',
+      message: `${request.client.name}: ${serviceCount} engagement(s) created. Review and send the engagement letter.`,
+      link: primaryEngagementId
+        ? `/engagements/${primaryEngagementId}/letter`
+        : `/requests/${request.id}`,
+    });
+  } catch {
+    logger.error('Could not notify partners of approved request', { requestId: request.id });
+  }
 
   if (primaryEngagementId) {
     try {

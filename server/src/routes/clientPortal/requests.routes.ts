@@ -80,7 +80,7 @@ router.post('/requests', async (req: AuthRequest, res: Response): Promise<void> 
     await notifyClientPortalUsers(scope.clientId, {
       title: 'Request submitted',
       message:
-        'Your service request has been submitted. The firm will review it and send an engagement letter before assigning your team.',
+        'Your service request has been submitted. The firm will review it and send an engagement letter.',
       link: '/client/dashboard',
       type: 'success',
     }).catch(() => {});

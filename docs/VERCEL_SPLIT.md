@@ -52,6 +52,7 @@ If you already have `.env.kvm2` secrets, copy those password values into `.env.a
 Start backend only:
 
 ```bash
+# For an empty database, run the baseline first (see server/prisma/migrations/README.md).
 docker compose -f docker-compose.api.yml --env-file .env.api up -d --build
 docker compose -f docker-compose.api.yml --env-file .env.api ps
 ```

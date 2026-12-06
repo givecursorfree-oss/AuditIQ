@@ -1,4 +1,5 @@
 import prisma from '../../lib/prisma.js';
+import { UseCaseError } from '../../use-cases/errors.js';
 import type {
   ClientRequestRepository,
   CreateEngagementFromRequestInput,
@@ -13,8 +14,20 @@ export const prismaClientRequestRepository: ClientRequestRepository = {
     }) as Promise<PendingClientRequestRow | null>;
   },
 
-  async approveWithEngagements(requestId, reviewerId, engagements) {
+  async approveWithEngagements(requestId, reviewerId, engagements, firmId) {
     return prisma.$transaction(async (tx) => {
+      const { count } = await tx.clientRequest.updateMany({
+        where: { id: requestId, firmId, status: 'pending' },
+        data: {
+          status: 'approved',
+          reviewedById: reviewerId,
+          reviewedAt: new Date(),
+        },
+      });
+      if (count === 0) {
+        throw new UseCaseError('This request has already been reviewed', 409);
+      }
+
       const created = [];
       for (const data of engagements) {
         const eng = await tx.engagement.create({
@@ -28,20 +41,12 @@ export const prismaClientRequestRepository: ClientRequestRepository = {
         });
         created.push(eng);
       }
-      await tx.clientRequest.update({
-        where: { id: requestId },
-        data: {
-          status: 'approved',
-          reviewedById: reviewerId,
-          reviewedAt: new Date(),
-        },
-      });
       return created;
     });
   },
 
   async reject(requestId, firmId, reviewerId, reason) {
-    await prisma.clientRequest.updateMany({
+    const { count } = await prisma.clientRequest.updateMany({
       where: { id: requestId, firmId, status: 'pending' },
       data: {
         status: 'rejected',
@@ -50,5 +55,8 @@ export const prismaClientRequestRepository: ClientRequestRepository = {
         rejectionReason: reason,
       },
     });
+    if (count === 0) {
+      throw new UseCaseError('This request has already been reviewed', 409);
+    }
   },
 };

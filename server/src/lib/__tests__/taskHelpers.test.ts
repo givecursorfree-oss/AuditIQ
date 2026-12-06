@@ -4,9 +4,16 @@ import {
   enrichTask,
   isTaskOverdue,
   normalizeTaskStatus,
+  taskStatusFilter,
 } from '../taskHelpers.js';
 
 describe('taskHelpers', () => {
+  it('includes both current and legacy values in task status queries', () => {
+    expect(taskStatusFilter('not_started')).toEqual({ in: ['not_started', 'Open'] });
+    expect(taskStatusFilter('Done')).toEqual({ in: ['completed', 'Done', 'Cancelled'] });
+    expect(taskStatusFilter('blocked')).toEqual({ in: ['blocked'] });
+  });
+
   it('maps legacy statuses to normalized values', () => {
     expect(normalizeTaskStatus('Open')).toBe('not_started');
     expect(normalizeTaskStatus('In Progress')).toBe('in_progress');

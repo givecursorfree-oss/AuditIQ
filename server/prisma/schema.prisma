@@ -839,7 +839,7 @@ model TimeEntry {
   clientName   String?
   compOff      Boolean   @default(false)
   engagementId String?
-  engagement   Engagement? @relation(fields: [engagementId], references: [id])
+  engagement   Engagement? @relation(fields: [engagementId], references: [id], onDelete: SetNull, map: "TimeEntry_engagementId_set_null_fkey")
   userId       String
   user         User       @relation(fields: [userId], references: [id])
   supervisorId String?

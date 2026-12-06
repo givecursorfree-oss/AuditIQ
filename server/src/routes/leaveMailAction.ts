@@ -1,11 +1,8 @@
-import { Router, Request, Response } from 'express';
-import jwt from 'jsonwebtoken';
+import { Router, type Request, type Response } from 'express';
+import { authenticate, requireStaff, type AuthRequest } from '../middleware/auth.js';
 import prisma from '../lib/prisma.js';
 import { getEnv } from '../lib/env.js';
 import logger from '../lib/logger.js';
-import { generateToken, hashToken } from '../lib/authSecurity.js';
-import { setTokensCookie } from '../lib/sessionCookies.js';
-import { clientIp } from '../lib/clientIp.js';
 import { verifyLeaveMailToken } from '../lib/leaveMailAction.js';
 import { applyCompOffMailDecision, verifyCompOffMailToken } from '../lib/compOffMail.js';
 import {
@@ -16,81 +13,83 @@ import {
 
 const router = Router();
 
-async function establishSession(req: Request, res: Response, userId: string): Promise<boolean> {
-  const user = await prisma.user.findFirst({
-    where: { id: userId, isActive: true },
-    select: { id: true, email: true, role: true, firmId: true },
-  });
-  if (!user) return false;
+router.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  next();
+});
 
-  const token = jwt.sign(
-    { id: user.id, email: user.email, role: user.role, firmId: user.firmId },
-    getEnv().JWT_SECRET,
-    { expiresIn: '15m' }
-  );
-  const refreshToken = generateToken();
-  const staffRoles = ['Partner', 'Admin', 'Manager', 'Staff', 'Intern', 'HR'];
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      refreshTokenHash: hashToken(refreshToken),
-      refreshToken: null,
-      sessionStartedAt: new Date(),
-      ...(staffRoles.includes(user.role)
-        ? { presenceStatus: 'online', presenceUpdatedAt: new Date() }
-        : {}),
-    },
-  });
-  await prisma.auditLog.create({
-    data: {
-      action: 'LOGIN_LEAVE_MAIL',
-      entity: 'User',
-      entityId: user.id,
-      userId: user.id,
-      ipAddress: clientIp(req),
-    },
-  });
-  setTokensCookie(res, token, refreshToken);
-  return true;
-}
-
-function redirectLeavePage(res: Response, query: Record<string, string>): void {
+function requestPage(tab: 'inbox' | 'compoff', query: Record<string, string>): string {
   const base = getEnv().CLIENT_URL.replace(/\/$/, '');
-  const params = new URLSearchParams({ tab: 'inbox', ...query });
-  res.redirect(302, `${base}/leave-stipend?${params.toString()}`);
+  return `${base}/leave-stipend?${new URLSearchParams({ tab, ...query })}`;
 }
 
-function htmlPage(title: string, message: string): string {
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${title}</title></head><body style="font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem"><h1 style="font-size:1.25rem">${title}</h1><p>${message}</p></body></html>`;
+function htmlPage(title: string, content: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head><body style="font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem"><h1>${title}</h1>${content}</body></html>`;
 }
 
-function redirectCompOffPage(res: Response, query: Record<string, string>): void {
-  const base = getEnv().CLIENT_URL.replace(/\/$/, '');
-  const params = new URLSearchParams({ tab: 'compoff', ...query });
-  res.redirect(302, `${base}/leave-stipend?${params.toString()}`);
+function invalidLink(res: Response): void {
+  res.status(400).type('html').send(htmlPage('Link expired', '<p>Open the request in AuditIQ.</p>'));
 }
 
-/** GET /api/leave-mail/comp-off?token= — Open / Approve / Reject from a comp-off email. */
-router.get('/comp-off', async (req: Request, res: Response): Promise<void> => {
+function showConfirmation(
+  res: Response,
+  token: string,
+  action: 'approve' | 'reject',
+  path: '/action' | '/comp-off',
+  requestUrl: string
+): void {
+  // The signed JWT is embedded in an HTML attribute.
+  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
+    invalidLink(res);
+    return;
+  }
+  const verb = action === 'approve' ? 'Approve' : 'Reject';
+  const requestType = path === '/action' ? 'leave' : 'comp-off';
+  const openUrl = requestUrl.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  res.type('html').send(htmlPage(`${verb} ${requestType} request?`, `
+    <form method="post" action="/api/leave-mail${path}">
+      <input type="hidden" name="token" value="${token}">
+      <button type="submit">${verb} request</button>
+    </form>
+    <p><a href="${openUrl}">Open AuditIQ to sign in or review the request</a></p>
+  `));
+}
+
+router.get('/action', (req: Request, res: Response) => {
+  const token = String(req.query.token ?? '');
+  const payload = verifyLeaveMailToken(token);
+  if (!payload) return invalidLink(res);
+  const url = requestPage('inbox', { leaveId: payload.leaveId });
+  if (payload.action === 'open') {
+    res.redirect(302, url);
+    return;
+  }
+  showConfirmation(res, token, payload.action, '/action', url);
+});
+
+router.get('/comp-off', (req: Request, res: Response) => {
+  const token = String(req.query.token ?? '');
+  const payload = verifyCompOffMailToken(token);
+  if (!payload) return invalidLink(res);
+  const url = requestPage('compoff', { compOffId: payload.requestId });
+  if (payload.action === 'open') {
+    res.redirect(302, url);
+    return;
+  }
+  showConfirmation(res, token, payload.action, '/comp-off', url);
+});
+
+router.post('/comp-off', authenticate, requireStaff, async (req: AuthRequest, res: Response) => {
   try {
-    const payload = verifyCompOffMailToken(String(req.query.token || ''));
-    if (!payload) {
-      res.status(400).type('html').send(htmlPage('Link expired', 'This comp-off link is invalid or has expired. Sign in and open Comp-off.'));
+    const payload = verifyCompOffMailToken(String(req.body?.token ?? ''));
+    if (!payload || payload.action === 'open') return invalidLink(res);
+    const actor = req.user!;
+    if (payload.userId !== actor.id) {
+      res.status(403).type('html').send(htmlPage('Account mismatch', '<p>Sign in as the intended recipient.</p>'));
       return;
     }
-    const actor = await prisma.user.findFirst({
-      where: { id: payload.userId, isActive: true },
-      select: { id: true, role: true, firmId: true },
-    });
-    if (!actor) {
-      res.status(403).type('html').send(htmlPage('Account required', 'No active account matches this comp-off link.'));
-      return;
-    }
-    if (payload.action === 'open') {
-      await establishSession(req, res, actor.id);
-      redirectCompOffPage(res, { compOffId: payload.requestId });
-      return;
-    }
+
     const result = await applyCompOffMailDecision({
       requestId: payload.requestId,
       actorId: actor.id,
@@ -98,108 +97,72 @@ router.get('/comp-off', async (req: Request, res: Response): Promise<void> => {
       actorFirmId: actor.firmId,
       action: payload.action,
     });
-    await establishSession(req, res, actor.id);
-    if (!result.ok) {
-      redirectCompOffPage(res, { compOffId: payload.requestId, mailError: 'comp-off-failed' });
+    if (!result.ok && result.conflict) {
+      res.status(409).type('html').send(htmlPage('Comp-off request changed', '<p>Open AuditIQ to review its current status.</p>'));
       return;
     }
-    redirectCompOffPage(res, {
-      compOffId: payload.requestId,
-      mailDone: payload.action === 'approve' ? 'comp-off-approved' : 'comp-off-rejected',
-    });
-  } catch (err) {
-    logger.error('Comp-off mail action error', { error: (err as Error).message });
-    res.status(500).type('html').send(htmlPage('Error', 'Could not process this comp-off link.'));
+    const feedback: Record<string, string> = result.ok
+      ? { mailDone: payload.action === 'approve' ? 'comp-off-approved' : 'comp-off-rejected' }
+      : { mailError: 'comp-off-failed' };
+    res.redirect(303, requestPage('compoff', { compOffId: payload.requestId, ...feedback }));
+  } catch {
+    logger.error('Comp-off mail action error');
+    res.status(500).type('html').send(htmlPage('Could not process this comp-off request', '<p>Try again from AuditIQ.</p>'));
   }
 });
 
-/** GET /api/leave-mail/action?token= — Open / Approve / Reject from leave notification email. */
-router.get('/action', async (req: Request, res: Response): Promise<void> => {
+router.post('/action', authenticate, requireStaff, async (req: AuthRequest, res: Response) => {
   try {
-    const token = String(req.query.token || '');
-    const payload = verifyLeaveMailToken(token);
-    if (!payload) {
-      res.status(400).type('html').send(htmlPage('Link expired', 'This leave link is invalid or has expired. Sign in to AuditIQ and open Leave Management.'));
+    const payload = verifyLeaveMailToken(String(req.body?.token ?? ''));
+    if (!payload || payload.action === 'open') return invalidLink(res);
+    const actor = req.user!;
+    if (payload.userId !== actor.id) {
+      res.status(403).type('html').send(htmlPage('Account mismatch', '<p>Sign in as the intended recipient.</p>'));
       return;
     }
 
-    const actor = await prisma.user.findFirst({
-      where: { id: payload.userId, isActive: true },
-      select: { id: true, role: true, firmId: true, email: true },
-    });
-    if (!actor) {
-      res.status(403).type('html').send(htmlPage('Account required', 'No active AuditIQ account matches this leave link.'));
-      return;
-    }
-
-    if (payload.action === 'open') {
-      await establishSession(req, res, actor.id);
-      redirectLeavePage(res, { leaveId: payload.leaveId });
-      return;
-    }
-
+    const target = { leaveId: payload.leaveId };
     if (!canManagerApproveLeave(actor.role)) {
-      await establishSession(req, res, actor.id);
-      redirectLeavePage(res, { leaveId: payload.leaveId, mailError: 'no-permission' });
+      res.redirect(303, requestPage('inbox', { ...target, mailError: 'no-permission' }));
       return;
     }
-
     const leave = await prisma.leaveRequest.findUnique({
       where: { id: payload.leaveId },
-      select: { id: true, status: true },
+      select: { status: true },
     });
     if (!leave) {
-      res.status(404).type('html').send(htmlPage('Not found', 'This leave request no longer exists.'));
+      res.status(404).type('html').send(htmlPage('Request unavailable', '<p>This leave request no longer exists.</p>'));
+      return;
+    }
+    const status = payload.action === 'approve'
+      ? resolveEmailApproveStatus(actor.role, leave.status, actor.email)
+      : 'Rejected';
+    if (!status) {
+      res.redirect(303, requestPage('inbox', { ...target, mailError: 'cannot-approve' }));
       return;
     }
 
-    if (payload.action === 'approve') {
-      const status = resolveEmailApproveStatus(actor.role, leave.status, actor.email);
-      if (!status) {
-        await establishSession(req, res, actor.id);
-        redirectLeavePage(res, { leaveId: leave.id, mailError: 'cannot-approve' });
-        return;
-      }
-      const result = await applyLeaveDecision({
-        leaveId: leave.id,
-        actorId: actor.id,
-        actorRole: actor.role,
-        actorFirmId: actor.firmId,
-        actorEmail: actor.email,
-        status,
-      });
-      if (!result.ok) {
-        await establishSession(req, res, actor.id);
-        redirectLeavePage(res, { leaveId: leave.id, mailError: 'action-failed' });
-        return;
-      }
-      await establishSession(req, res, actor.id);
-      redirectLeavePage(res, {
-        leaveId: leave.id,
-        mailDone: status === 'Approved' ? 'approved' : 'manager-approved',
-      });
-      return;
-    }
-
-    // reject
     const result = await applyLeaveDecision({
-      leaveId: leave.id,
+      leaveId: payload.leaveId,
       actorId: actor.id,
       actorRole: actor.role,
       actorFirmId: actor.firmId,
       actorEmail: actor.email,
-      status: 'Rejected',
+      status,
     });
     if (!result.ok) {
-      await establishSession(req, res, actor.id);
-      redirectLeavePage(res, { leaveId: leave.id, mailError: 'action-failed' });
+      if (result.status === 409) {
+        res.status(409).type('html').send(htmlPage('Leave request changed', '<p>Open AuditIQ to review its current status.</p>'));
+        return;
+      }
+      res.redirect(303, requestPage('inbox', { ...target, mailError: 'action-failed' }));
       return;
     }
-    await establishSession(req, res, actor.id);
-    redirectLeavePage(res, { leaveId: leave.id, mailDone: 'rejected' });
-  } catch (err) {
-    logger.error('Leave mail action error', { error: (err as Error).message });
-    res.status(500).type('html').send(htmlPage('Error', 'Could not process this leave link. Try again from AuditIQ.'));
+    const mailDone = status === 'Rejected' ? 'rejected' : status === 'Approved' ? 'approved' : 'manager-approved';
+    res.redirect(303, requestPage('inbox', { ...target, mailDone }));
+  } catch {
+    logger.error('Leave mail action error');
+    res.status(500).type('html').send(htmlPage('Could not process this leave request', '<p>Try again from AuditIQ.</p>'));
   }
 });
 

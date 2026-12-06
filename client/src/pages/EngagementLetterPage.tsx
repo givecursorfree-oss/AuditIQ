@@ -27,7 +27,7 @@ export default function EngagementLetterPage() {
       />
       <PageHeader
         title="Engagement letter"
-        description="Generate, send, and sign the MKD engagement letter before team assignment"
+        description="Generate, send, and sign the MKD engagement letter"
         actions={
           <Button type="button" variant="outline" size="sm" asChild>
             <Link to={`/engagements/${id}`}>Back to engagement</Link>

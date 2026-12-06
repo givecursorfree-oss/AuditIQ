@@ -21,12 +21,8 @@ describe('letterGatePolicy', () => {
     expect(assertTeamAssignmentAllowed('draft', false)).toEqual({ allowed: true });
   });
 
-  it('blocks team assignment when letter is unsigned', () => {
-    expect(assertTeamAssignmentAllowed('sent', true)).toEqual({
-      allowed: false,
-      error: 'Waiting for client to sign engagement letter',
-      letterStatus: 'sent',
-    });
+  it.each(['draft', 'sent', 'rejected'])('allows initial team assignment with a %s letter under MKD policy', (status) => {
+    expect(assertTeamAssignmentAllowed(status, true)).toEqual({ allowed: true });
   });
 
   it('allows team assignment when letter is signed', () => {

@@ -1,6 +1,8 @@
 # API-only vhost (HTTP) — used when DOMAIN/certs not ready yet, or alongside HTTP app
 # Variable: ${API_DOMAIN} e.g. api.auditiq.mkdandeker.com
 
+log_format auditiq_api_http_path '$remote_addr [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent';
+
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
@@ -9,6 +11,7 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 80;
     server_name ${API_DOMAIN};
+    access_log /var/log/nginx/access.log auditiq_api_http_path;
     client_max_body_size 25m;
 
     location /.well-known/acme-challenge/ {
@@ -25,5 +28,10 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 86400;
+
+        location ^~ /api/leave-mail/ {
+            error_log /dev/null;
+            proxy_pass http://server:3001;
+        }
     }
 }

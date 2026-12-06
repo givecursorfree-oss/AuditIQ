@@ -7,6 +7,7 @@
 ```bash
 cp .env.kvm2.example .env.kvm2
 # edit secrets, CLIENT_URL, DOMAIN
+# For an empty database, run the fresh database baseline first (see Prisma on VPS below).
 docker compose -f docker-compose.kvm2.yml --env-file .env.kvm2 up -d --build
 ```
 
@@ -56,22 +57,18 @@ Also set `TYPESENSE_API_KEY` (not the dev default), `COPILOT_ENABLED=false` unle
 ```bash
 docker compose up -d db
 # wait for healthy (~30s)
+# For an empty database, run the fresh database baseline first (see Prisma on VPS below).
 docker compose up -d
 ```
 
 The **server** container runs `prisma migrate deploy` on start automatically.
-
-**Existing DB** that already has document-search columns? Mark migration as applied once:
-
-```bash
-docker compose run --rm server npx prisma migrate resolve --applied 20250527120000_document_search_drive
-```
 
 First login: with `ALLOW_STAFF_REGISTRATION=false`, the **first** staff register still works once on an empty database. After that, create users in **Settings → Admin**.
 
 ## Prisma on VPS
 
 - **Production:** `npx prisma migrate deploy` (automatic on server start)
+- **Fresh database:** Follow the [Prisma baseline instructions](server/prisma/migrations/README.md#fresh-database) with your deployment's Compose file and environment file.
 - **Development:** `npm run db:migrate` (creates new migrations)
 - See `server/prisma/migrations/README.md`
 

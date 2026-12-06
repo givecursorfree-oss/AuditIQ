@@ -12,8 +12,11 @@ import { approveClientRequest } from '../approveClientRequest.js';
 import type { MkdWorkflowDeps } from '../../repositories/index.js';
 
 describe('approveClientRequest use case', () => {
-  it('creates one engagement per service and notifies partners', async () => {
+  it.each([false, true])('approves and notifies partners (notification fails: %s)', async (notificationFails) => {
     const notifyFirmPartners = vi.fn().mockResolvedValue(undefined);
+    if (notificationFails) {
+      notifyFirmPartners.mockRejectedValueOnce(new Error('Notification delivery failed'));
+    }
     const approveWithEngagements = vi.fn().mockResolvedValue([
       { id: 'eng-1', title: 'GST — Acme — FY 2025-26' },
       { id: 'eng-2', title: 'ITR — Acme — FY 2025-26' },
@@ -49,6 +52,7 @@ describe('approveClientRequest use case', () => {
     expect(result.primaryEngagementId).toBe('eng-1');
     expect(approveWithEngagements).toHaveBeenCalledOnce();
     expect(approveWithEngagements.mock.calls[0][2]).toHaveLength(2);
+    expect(approveWithEngagements.mock.calls[0][3]).toBe('firm-1');
     expect(notifyFirmPartners).toHaveBeenCalledWith(
       expect.objectContaining({
         link: '/engagements/eng-1/letter',

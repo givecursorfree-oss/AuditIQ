@@ -4,16 +4,24 @@ import { pipelineStageLabel, type EngagementPipelineContext } from './taskPipeli
 export const TASK_STATUSES = ['not_started', 'in_progress', 'completed', 'blocked'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
-const LEGACY_STATUS_MAP: Record<string, TaskStatus> = {
-  Open: 'not_started',
-  'In Progress': 'in_progress',
-  Done: 'completed',
-  Cancelled: 'completed',
-};
+const LEGACY_STATUS_MAP = new Map<string, TaskStatus>([
+  ['Open', 'not_started'],
+  ['In Progress', 'in_progress'],
+  ['Done', 'completed'],
+  ['Cancelled', 'completed'],
+]);
 
 export function normalizeTaskStatus(status: string): TaskStatus {
   if (TASK_STATUSES.includes(status as TaskStatus)) return status as TaskStatus;
-  return LEGACY_STATUS_MAP[status] ?? 'not_started';
+  return LEGACY_STATUS_MAP.get(status) ?? 'not_started';
+}
+
+export function taskStatusFilter(status: string): { in: string[] } {
+  const canonical = LEGACY_STATUS_MAP.get(status) ?? status;
+  const legacy = [...LEGACY_STATUS_MAP]
+    .filter(([, storedAs]) => storedAs === canonical)
+    .map(([storedAs]) => storedAs);
+  return { in: [canonical, ...legacy] };
 }
 
 export function isTaskCompleted(status: string): boolean {

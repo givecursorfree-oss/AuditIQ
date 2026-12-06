@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockPrisma } = vi.hoisted(() => ({
   mockPrisma: {
+    user: { findUnique: vi.fn() },
     engagement: { findMany: vi.fn(), findUnique: vi.fn() },
     engagementMember: { findFirst: vi.fn(), findMany: vi.fn() },
     task: { findFirst: vi.fn() },
@@ -14,7 +15,11 @@ import { canAccessDocument, canMutateDocument, clientPortalDocumentWhere } from 
 
 describe('canAccessDocument', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 'u2', role: 'Staff', firmId: 'firm-a', reportsToId: null, hierarchyLevel: null,
+    });
+    mockPrisma.engagementMember.findFirst.mockResolvedValue(null);
     mockPrisma.task.findFirst.mockResolvedValue(null);
   });
 
@@ -62,15 +67,17 @@ describe('canAccessDocument', () => {
   });
 
   it('allows manager assigned to engagement without membership row', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 'u2', role: 'Manager', firmId: 'firm-a', reportsToId: null, hierarchyLevel: null,
+    });
     mockPrisma.engagement.findUnique.mockResolvedValue({
       firmId: 'firm-a',
       partnerInChargeId: null,
       managerId: 'u2',
       articleAssistantId: null,
     });
-    const ok = await canAccessDocument('u2', 'Staff', 'firm-a', baseDoc);
+    const ok = await canAccessDocument('u2', 'Manager', 'firm-a', baseDoc);
     expect(ok).toBe(true);
-    expect(mockPrisma.engagementMember.findFirst).not.toHaveBeenCalled();
   });
 
   it('denies Staff without any engagement access on private docs', async () => {

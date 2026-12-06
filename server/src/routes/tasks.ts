@@ -9,6 +9,7 @@ import {
   enrichTask,
   isTaskCompleted,
   normalizeTaskStatus,
+  taskStatusFilter,
   TASK_STATUSES,
 } from '../lib/taskHelpers.js';
 import {
@@ -180,7 +181,7 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
       where.assignee = { firmId: req.user!.firmId! };
     }
 
-    if (status) where.status = status;
+    if (status) where.status = taskStatusFilter(status);
 
     const tasks = await prisma.task.findMany({
       where,

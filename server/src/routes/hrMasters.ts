@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../index.js';
 import { authenticate, AuthRequest, authorize } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
@@ -396,6 +397,7 @@ router.patch('/comp-off/:id', async (req: AuthRequest, res: Response): Promise<v
 
     const role = req.user!.role;
 
+    const expected = { id: row.id, firmId, status: row.status };
     if (body.status === COMP_OFF_MANAGER_APPROVED) {
       if (!canManagerApproveCompOff(role)) {
         res.status(403).json({ error: 'Only Manager or Partner can approve' });
@@ -406,7 +408,7 @@ router.patch('/comp-off/:id', async (req: AuthRequest, res: Response): Promise<v
         return;
       }
       const updated = await prisma.compOffRequest.update({
-        where: { id: row.id },
+        where: expected,
         data: {
           status: COMP_OFF_MANAGER_APPROVED,
           managerApprovedById: req.user!.id,
@@ -439,12 +441,8 @@ router.patch('/comp-off/:id', async (req: AuthRequest, res: Response): Promise<v
       }
 
       const updated = await prisma.$transaction(async (tx) => {
-        await tx.articleshipRecord.update({
-          where: { userId: row.userId },
-          data: { firmLeaveCredit: { increment: row.days } },
-        });
-        return tx.compOffRequest.update({
-          where: { id: row.id },
+        const credited = await tx.compOffRequest.update({
+          where: expected,
           data: {
             status: COMP_OFF_HR_CREDITED,
             hrCreditedById: req.user!.id,
@@ -453,6 +451,11 @@ router.patch('/comp-off/:id', async (req: AuthRequest, res: Response): Promise<v
           },
           include: { user: { select: userSelect } },
         });
+        await tx.articleshipRecord.update({
+          where: { userId: row.userId },
+          data: { firmLeaveCredit: { increment: row.days } },
+        });
+        return credited;
       });
       res.json(updated);
       return;
@@ -468,7 +471,7 @@ router.patch('/comp-off/:id', async (req: AuthRequest, res: Response): Promise<v
       return;
     }
     const updated = await prisma.compOffRequest.update({
-      where: { id: row.id },
+      where: expected,
       data: {
         status: COMP_OFF_REJECTED,
         rejectedById: req.user!.id,
@@ -482,6 +485,10 @@ router.patch('/comp-off/:id', async (req: AuthRequest, res: Response): Promise<v
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: err.errors });
+      return;
+    }
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+      res.status(409).json({ error: 'Comp-off request changed. Refresh and try again.' });
       return;
     }
     logger.error('Patch comp-off error', { error: (err as Error).message });

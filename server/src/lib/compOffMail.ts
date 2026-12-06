@@ -166,38 +166,41 @@ export async function applyCompOffMailDecision(input: {
   actorRole: string;
   actorFirmId: string | null;
   action: 'approve' | 'reject';
-}): Promise<{ ok: true } | { ok: false; error: string }> {
+}): Promise<{ ok: true } | { ok: false; error: string; conflict?: boolean }> {
   if (!canManagerApproveCompOff(input.actorRole)) {
     return { ok: false, error: 'Only Manager or Partner can approve comp off' };
   }
+  if (!input.actorFirmId) return { ok: false, error: 'Comp-off request not found' };
   const row = await prisma.compOffRequest.findFirst({
-    where: { id: input.requestId, firmId: input.actorFirmId || undefined },
+    where: { id: input.requestId, firmId: input.actorFirmId },
   });
   if (!row) return { ok: false, error: 'Comp-off request not found' };
   if (row.assignedManagerId && row.assignedManagerId !== input.actorId) {
     return { ok: false, error: 'This comp off is assigned to another manager' };
   }
   if (row.status !== COMP_OFF_PENDING) {
-    return { ok: false, error: `Comp off is already ${row.status}` };
+    return { ok: false, error: `Comp off is already ${row.status}`, conflict: true };
   }
-  if (input.action === 'approve') {
-    await prisma.compOffRequest.update({
-      where: { id: row.id },
-      data: {
+  const now = new Date();
+  const { count } = await prisma.compOffRequest.updateMany({
+    where: {
+      id: row.id,
+      firmId: input.actorFirmId,
+      status: COMP_OFF_PENDING,
+      assignedManagerId: row.assignedManagerId,
+    },
+    data: input.action === 'approve'
+      ? {
         status: COMP_OFF_MANAGER_APPROVED,
         managerApprovedById: input.actorId,
-        managerApprovedAt: new Date(),
+        managerApprovedAt: now,
+      }
+      : {
+        status: COMP_OFF_REJECTED,
+        rejectedById: input.actorId,
+        rejectedAt: now,
       },
-    });
-    return { ok: true };
-  }
-  await prisma.compOffRequest.update({
-    where: { id: row.id },
-    data: {
-      status: COMP_OFF_REJECTED,
-      rejectedById: input.actorId,
-      rejectedAt: new Date(),
-    },
   });
+  if (count === 0) return { ok: false, error: 'Comp-off request changed. Refresh and try again.', conflict: true };
   return { ok: true };
 }
