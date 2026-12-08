@@ -299,7 +299,7 @@ export default function Login() {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder=" "
                   required
-                  className="input-floating pr-12"
+                  className="input-floating pr-14"
                 />
                 <label htmlFor="login-password" className="input-floating-label">
                   Password
@@ -307,7 +307,7 @@ export default function Login() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-foreground-muted hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+                  className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-sm text-foreground-muted transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                   aria-pressed={showPassword}
                 >
@@ -349,7 +349,7 @@ export default function Login() {
               <div className="w-full border-t border-border" />
             </div>
             <div className="relative flex justify-center">
-              <span className="bg-card px-4 text-xs font-semibold tracking-wider uppercase text-foreground-muted label-caps">Or continue with</span>
+              <span className="bg-card px-4 text-xs font-semibold tracking-wider uppercase text-foreground-muted label-caps">Enterprise sign-in setup</span>
             </div>
           </div>
 
@@ -357,11 +357,11 @@ export default function Login() {
           <div className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
             <button type="button" onClick={() => setInfoMsg('SSO (Single Sign-On) is available for enterprise customers. Contact your IT administrator to configure OIDC/SAML integration with your identity provider.')} className="btn-secondary flex items-center justify-center gap-2.5 py-3 text-sm font-semibold">
               <ShieldCheck size={18} className="text-primary" />
-              SSO
+              Set up SSO
             </button>
             <button type="button" onClick={() => setInfoMsg('SAML authentication requires enterprise configuration. Contact your administrator or email enterprise@auditiq.in for setup.')} className="btn-secondary flex items-center justify-center gap-2.5 py-3 text-sm font-semibold">
               <KeyRound size={18} className="text-primary" />
-              SAML
+              Set up SAML
             </button>
           </div>
 
@@ -372,14 +372,14 @@ export default function Login() {
                 <>
                   Don&apos;t have an account?{' '}
                   <Link to="/register" className="text-primary hover:text-primary-hover font-semibold hover:underline underline-offset-4 ml-1 transition-all">
-                    Register here
+                    Create an account
                   </Link>
                 </>
               ) : (
                 <>
                   Client?{' '}
                   <Link to="/register" className="text-primary hover:text-primary-hover font-semibold hover:underline underline-offset-4 ml-1 transition-all">
-                    Register your business
+                    Create an account
                   </Link>
                 </>
               )}
@@ -389,10 +389,14 @@ export default function Login() {
 
         {/* Footer links */}
         <div className="mt-auto pt-12 flex flex-wrap justify-center gap-x-8 gap-y-4">
-          {['Privacy Policy', 'Terms of Service', 'Security Compliance'].map((label) => (
+          {[
+            { label: 'Privacy Policy', path: '/privacy-policy' },
+            { label: 'Terms of Service', path: '/terms-of-service' },
+            { label: 'Security & Compliance', path: '/security-compliance' },
+          ].map(({ label, path }) => (
             <Link
               key={label}
-              to={`/${label.toLowerCase().replace(/ /g, '-')}`}
+              to={path}
               className="text-xs font-semibold tracking-wider uppercase text-foreground-muted hover:text-foreground-secondary transition-colors"
             >
               {label}

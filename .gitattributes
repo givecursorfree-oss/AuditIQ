@@ -1,2 +1,4 @@
 # Force LF for nginx templates (CRLF breaks nginx: "invalid variable name")
 ops/*.conf text eol=lf
+client/nginx*.template text eol=lf
+client/docker-entrypoint.sh text eol=lf

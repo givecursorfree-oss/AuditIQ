@@ -18,7 +18,13 @@ fi
 
 if [ -n "${DOMAIN:-}" ] && [ -f "$CERT" ] && [ -f "$KEY" ] && [ -f /etc/nginx/templates/https.conf.template ]; then
   echo "Configuring nginx for HTTPS: ${DOMAIN} (API: ${API_DOMAIN:-none})"
-  envsubst '${DOMAIN} ${API_DOMAIN}' < /etc/nginx/templates/https.conf.template > /etc/nginx/conf.d/default.conf
+  if [ "$DOMAIN" = "${API_DOMAIN:-}" ]; then
+    # The app vhost already proxies /api/ and /socket.io/.
+    sed '/^# API hostname vhosts$/,$d' /etc/nginx/templates/https.conf.template |
+      envsubst '${DOMAIN}' > /etc/nginx/conf.d/default.conf
+  else
+    envsubst '${DOMAIN} ${API_DOMAIN}' < /etc/nginx/templates/https.conf.template > /etc/nginx/conf.d/default.conf
+  fi
 else
   if [ -n "${DOMAIN:-}" ]; then
     echo "DOMAIN=${DOMAIN} set but certs missing — staying on HTTP until enable-https.sh succeeds"

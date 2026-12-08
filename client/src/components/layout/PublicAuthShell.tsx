@@ -40,7 +40,7 @@ export function PublicAuthShell({
           Terms of Service
         </Link>
         <Link to="/security-compliance" className="hover:text-foreground">
-          Security Compliance
+          Security &amp; Compliance
         </Link>
       </footer>
     </div>

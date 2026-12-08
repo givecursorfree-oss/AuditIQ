@@ -47,7 +47,7 @@ function RegisterLegalFooter() {
         Terms of Service
       </Link>
       <Link to="/security-compliance" className="hover:text-foreground">
-        Security Compliance
+        Security &amp; Compliance
       </Link>
     </footer>
   );
@@ -84,9 +84,9 @@ function RoleSelection({
           <AuditIQLogo className="h-16 w-auto mx-auto object-contain" />
         </div>
 
-        <h2 className="text-2xl font-bold text-gray-900 text-center mb-2">
+        <h1 className="text-2xl font-bold text-gray-900 text-center mb-2">
           Create your account
-        </h2>
+        </h1>
         <p className="text-gray-500 text-center mb-10">
           Choose how you'd like to register with AuditIQ
         </p>

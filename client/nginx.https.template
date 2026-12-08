@@ -89,7 +89,7 @@ server {
     }
 }
 
-# ── API subdomain (backend only — same Node server) ──
+# API hostname vhosts
 server {
     access_log /var/log/nginx/access.log auditiq_app_https_path;
     listen 80;
