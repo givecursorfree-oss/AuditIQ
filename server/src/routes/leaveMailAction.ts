@@ -52,7 +52,7 @@ function showConfirmation(
       <input type="hidden" name="token" value="${token}">
       <button type="submit">${verb} request</button>
     </form>
-    <p><a href="${openUrl}">Open AuditIQ to sign in or review the request</a></p>
+    <p><a href="${openUrl}">Open request in AuditIQ</a></p>
   `));
 }
 
@@ -111,11 +111,26 @@ router.post('/comp-off', authenticate, requireStaff, async (req: AuthRequest, re
   }
 });
 
-router.post('/action', authenticate, requireStaff, async (req: AuthRequest, res: Response) => {
+router.post('/action', (req: AuthRequest, res, next) => {
+  const payload = verifyLeaveMailToken(String(req.body?.token ?? ''));
+  if (!payload || payload.action === 'open') return invalidLink(res);
+  // Approval links grant only this decision. Rejection still requires a portal session.
+  if (payload.action === 'reject') return authenticate(req, res, next);
+  next();
+}, async (req: AuthRequest, res: Response) => {
   try {
     const payload = verifyLeaveMailToken(String(req.body?.token ?? ''));
     if (!payload || payload.action === 'open') return invalidLink(res);
-    const actor = req.user!;
+    const actor = payload.action === 'approve'
+      ? await prisma.user.findUnique({
+        where: { id: payload.userId },
+        select: { id: true, email: true, role: true, firmId: true, isActive: true, mustChangePassword: true },
+      })
+      : req.user;
+    if (!actor || ('isActive' in actor && !actor.isActive) || !actor.firmId || actor.mustChangePassword) {
+      res.status(403).type('html').send(htmlPage('Approval unavailable', '<p>Open AuditIQ to check your account and review the request.</p>'));
+      return;
+    }
     if (payload.userId !== actor.id) {
       res.status(403).type('html').send(htmlPage('Account mismatch', '<p>Sign in as the intended recipient.</p>'));
       return;
@@ -123,7 +138,7 @@ router.post('/action', authenticate, requireStaff, async (req: AuthRequest, res:
 
     const target = { leaveId: payload.leaveId };
     if (!canManagerApproveLeave(actor.role)) {
-      res.redirect(303, requestPage('inbox', { ...target, mailError: 'no-permission' }));
+      res.status(403).type('html').send(htmlPage('Permission required', '<p>This account cannot decide leave requests.</p>'));
       return;
     }
     const leave = await prisma.leaveRequest.findUnique({
@@ -138,7 +153,7 @@ router.post('/action', authenticate, requireStaff, async (req: AuthRequest, res:
       ? resolveEmailApproveStatus(actor.role, leave.status, actor.email)
       : 'Rejected';
     if (!status) {
-      res.redirect(303, requestPage('inbox', { ...target, mailError: 'cannot-approve' }));
+      res.status(409).type('html').send(htmlPage('Approval unavailable', '<p>This request may already have been decided or may be awaiting final sanction. Open AuditIQ to review its status.</p>'));
       return;
     }
 
@@ -155,11 +170,21 @@ router.post('/action', authenticate, requireStaff, async (req: AuthRequest, res:
         res.status(409).type('html').send(htmlPage('Leave request changed', '<p>Open AuditIQ to review its current status.</p>'));
         return;
       }
-      res.redirect(303, requestPage('inbox', { ...target, mailError: 'action-failed' }));
+      if (payload.action === 'approve') {
+        res.status(result.status).type('html').send(htmlPage('Approval unavailable', '<p>Open AuditIQ to review the request.</p>'));
+      } else {
+        res.redirect(303, requestPage('inbox', { ...target, mailError: 'action-failed' }));
+      }
       return;
     }
-    const mailDone = status === 'Rejected' ? 'rejected' : status === 'Approved' ? 'approved' : 'manager-approved';
-    res.redirect(303, requestPage('inbox', { ...target, mailDone }));
+    if (status === 'Rejected') {
+      res.redirect(303, requestPage('inbox', { ...target, mailDone: 'rejected' }));
+      return;
+    }
+    const message = status === 'Approved'
+      ? '<p>Final leave approval has been recorded.</p>'
+      : '<p>Your approval has been recorded. The request is awaiting final sanction.</p>';
+    res.type('html').send(htmlPage('Leave approved', message));
   } catch {
     logger.error('Leave mail action error');
     res.status(500).type('html').send(htmlPage('Could not process this leave request', '<p>Try again from AuditIQ.</p>'));

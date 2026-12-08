@@ -18,10 +18,9 @@ vi.mock('../env.js', () => ({
 vi.mock('../prisma.js', () => ({
   default: { user: { findUnique: findUser }, leaveRequest: { findUnique: findLeave } },
 }));
-vi.mock('../leaveDecision.js', () => ({
+vi.mock('../leaveDecision.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../leaveDecision.js')>(),
   applyLeaveDecision: applyLeave,
-  canManagerApproveLeave: () => true,
-  resolveEmailApproveStatus: () => 'Approved',
 }));
 vi.mock('../compOffMail.js', () => ({
   applyCompOffMailDecision: applyCompOff,
@@ -59,11 +58,9 @@ describe('emailed decision confirmation', () => {
     applyCompOff.mockResolvedValue({ ok: true });
   });
 
-  it.each(['/action', '/comp-off'])('requires an explicit POST by the intended reviewer for %s', async (path) => {
-    const token = path === '/action'
-      ? signLeaveMailToken({ userId: 'reviewer', leaveId: 'request', action: 'approve' })
-      : 'signed.comp.off';
-    const url = `${base}${path}`;
+  it('requires a signed-in reviewer for comp-off decisions', async () => {
+    const token = 'signed.comp.off';
+    const url = `${base}/comp-off`;
     const confirmation = await fetch(`${url}?token=${encodeURIComponent(token)}`);
     expect(confirmation.status).toBe(200);
     expect(confirmation.headers.get('cache-control')).toBe('no-store');
@@ -85,9 +82,39 @@ describe('emailed decision confirmation', () => {
 
     const result = await submit('reviewer');
     expect(result.status).toBe(303);
-    expect(result.headers.get('location')).toContain(
-      path === '/action' ? 'mailDone=approved' : 'mailDone=comp-off-rejected'
-    );
-    expect(path === '/action' ? applyLeave : applyCompOff).toHaveBeenCalledOnce();
+    expect(result.headers.get('location')).toContain('mailDone=comp-off-rejected');
+    expect(applyCompOff).toHaveBeenCalledOnce();
+  });
+
+  it('records manager approval from a signed email confirmation without a portal session', async () => {
+    const token = signLeaveMailToken({ userId: 'reviewer', leaveId: 'request', action: 'approve' });
+    const url = `${base}/action`;
+    const confirmation = await fetch(`${url}?token=${encodeURIComponent(token)}`);
+    expect(confirmation.status).toBe(200);
+    expect(await confirmation.text()).toContain('method="post"');
+    expect(applyLeave).not.toHaveBeenCalled();
+
+    const result = await fetch(url, { method: 'POST', body: new URLSearchParams({ token }) });
+    expect(result.status).toBe(200);
+    expect(result.headers.has('set-cookie')).toBe(false);
+    expect(await result.text()).toContain('awaiting final sanction');
+    expect(applyLeave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      actorId: 'reviewer', actorFirmId: 'firm', leaveId: 'request', status: 'Manager Approved',
+    }));
+  });
+
+  it('blocks invalid approval links, inactive reviewers, and unauthenticated rejection', async () => {
+    const submit = (token: string) => fetch(`${base}/action`, {
+      method: 'POST', body: new URLSearchParams({ token }),
+    });
+    const approval = signLeaveMailToken({ userId: 'reviewer', leaveId: 'request', action: 'approve' });
+    expect((await submit(`${approval}invalid`)).status).toBe(400);
+
+    findUser.mockResolvedValueOnce({ id: 'reviewer', role: 'Manager', firmId: 'firm', isActive: false });
+    expect((await submit(approval)).status).toBe(403);
+
+    const rejection = signLeaveMailToken({ userId: 'reviewer', leaveId: 'request', action: 'reject' });
+    expect((await submit(rejection)).status).toBe(401);
+    expect(applyLeave).not.toHaveBeenCalled();
   });
 });
