@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { dataRequestMailButtonsHtml, mailCtaButton, mailCtaRow } from '../mailCta.js';
+
+vi.mock('../env.js', () => ({ getEnv: () => ({ CLIENT_URL: 'https://app.test/' }) }));
 
 describe('mail CTA buttons', () => {
   it('renders a styled button', () => {
@@ -13,8 +15,8 @@ describe('mail CTA buttons', () => {
     const html = dataRequestMailButtonsHtml({ engagementId: 'eng-1' });
     expect(html).toContain('Open client portal');
     expect(html).toContain('View engagement');
-    expect(html).toContain('/client/dashboard');
-    expect(html).toContain('/engagements/eng-1');
+    expect(html).toContain('href="https://app.test/client/dashboard"');
+    expect(html).toContain('href="https://app.test/engagements/eng-1"');
   });
 
   it('rows join multiple buttons', () => {

@@ -70,4 +70,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build Docker images
-        run: docker compose build
+        env:
+          MYSQL_ROOT_PASSWORD: ci-build-placeholder
+          JWT_SECRET: ci-build-placeholder-not-a-production-secret
+          VAULT_ENCRYPTION_KEY: ci-build-placeholder-not-a-production-key
+          TYPESENSE_API_KEY: ci-build-placeholder
+        run: |
+          touch smtp.env
+          docker compose build
