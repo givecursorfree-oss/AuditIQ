@@ -376,6 +376,10 @@ router.put('/users/:id', authorize('Partner', 'Admin', 'HR'), async (req: AuthRe
       res.status(403).json({ error: 'HR cannot modify Partner or Admin accounts' });
       return;
     }
+    if (id === req.user!.id && data.isActive === false) {
+      res.status(403).json({ error: 'You cannot deactivate your own account' });
+      return;
+    }
 
     // If roleId changes, also update the legacy role string
     let legacyRole: string | undefined;
@@ -385,8 +389,8 @@ router.put('/users/:id', authorize('Partner', 'Admin', 'HR'), async (req: AuthRe
         res.status(400).json({ error: 'Invalid role ID' });
         return;
       }
-      if (req.user!.role === 'HR' && role.name === 'Admin') {
-        res.status(403).json({ error: 'HR cannot assign Admin roles' });
+      if (req.user!.role === 'HR' && ['Partner', 'Admin'].includes(role.name)) {
+        res.status(403).json({ error: 'HR cannot assign Partner or Admin roles' });
         return;
       }
       legacyRole = role.name;
@@ -419,6 +423,13 @@ router.put('/users/:id', authorize('Partner', 'Admin', 'HR'), async (req: AuthRe
         role: legacyRole,
         isActive: profileFields.isActive,
         initials,
+        ...(profileFields.isActive === false ? {
+          refreshToken: null,
+          refreshTokenHash: null,
+          sessionStartedAt: null,
+          presenceStatus: 'offline',
+          presenceUpdatedAt: new Date(),
+        } : {}),
         ...(passwordHash
           ? { passwordHash, refreshTokenHash: null, refreshToken: null, mustChangePassword: true }
           : {}),
@@ -498,12 +509,8 @@ router.post('/users', authorize('Partner', 'Admin', 'HR'), async (req: AuthReque
       res.status(400).json({ error: 'Invalid role ID' });
       return;
     }
-    if (role.name === 'Admin' && !['Partner', 'Admin'].includes(req.user!.role)) {
-      res.status(403).json({ error: 'Only Partners or Admins can create Admin accounts' });
-      return;
-    }
-    if (req.user!.role === 'HR' && role.name === 'Admin') {
-      res.status(403).json({ error: 'HR cannot create Admin accounts' });
+    if (req.user!.role === 'HR' && ['Partner', 'Admin'].includes(role.name)) {
+      res.status(403).json({ error: 'HR cannot create Partner or Admin accounts' });
       return;
     }
 

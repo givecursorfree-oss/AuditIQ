@@ -144,6 +144,7 @@ export default function Employees() {
   const [selected, setSelected] = useState<Employee | null>(null);
   const [tab, setTab] = useState<Tab>('personal');
   const [search, setSearch] = useState('');
+  const [showInactive, setShowInactive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -174,12 +175,14 @@ export default function Employees() {
     const q = searchRef.current;
     setLoadError(null);
     try {
-      const { data } = await api.get('/employees', { params: q ? { search: q } : {} });
+      const { data } = await api.get('/employees', {
+        params: { search: q || undefined, status: showInactive ? 'inactive' : undefined },
+      });
       setEmployees(data);
     } catch {
       setLoadError('Failed to load.');
     } finally { setLoading(false); }
-  }, []);
+  }, [showInactive]);
 
   useEffect(() => { void fetchEmployees(); }, [fetchEmployees]);
 
@@ -188,11 +191,17 @@ export default function Employees() {
     void api
       .get<Role[]>('/admin/roles')
       .then((r) => {
-        setRoles(r.data || []);
-        if (r.data?.[0]?.id) setCreateForm((f) => ({ ...f, roleId: f.roleId || r.data[0].id }));
+        const availableRoles = (r.data || []).filter((role) =>
+          user?.role !== 'HR' || !['Partner', 'Admin'].includes(role.name)
+        );
+        setRoles(availableRoles);
+        setCreateForm((f) => ({
+          ...f,
+          roleId: availableRoles.some((role) => role.id === f.roleId) ? f.roleId : availableRoles[0]?.id || '',
+        }));
       })
       .catch(() => setRoles([]));
-  }, [canManagePeople]);
+  }, [canManagePeople, user?.role]);
 
   async function createEmployee(e: React.FormEvent) {
     e.preventDefault();
@@ -217,18 +226,19 @@ export default function Employees() {
     }
   }
 
-  async function deactivateEmployee(emp: Employee) {
-    const ok = await appConfirm({
-      title: 'Remove employee?',
-      message: `Deactivate ${emp.firstName} ${emp.lastName}?`,
-    });
-    if (!ok) return;
+  async function changeEmployeeStatus(emp: Employee) {
+    const activate = emp.isActive === false;
+    if (!activate && !(await appConfirm({
+      title: `Deactivate ${emp.firstName} ${emp.lastName}?`,
+      message: 'They will lose access, and their records will be kept. You can reactivate the account from Inactive employees.',
+      confirmLabel: 'Deactivate account',
+    }))) return;
     try {
-      await api.put(`/admin/users/${emp.id}`, { isActive: false });
+      await api.put(`/admin/users/${emp.id}`, { isActive: activate });
       if (selected?.id === emp.id) setSelected(null);
       await fetchEmployees();
     } catch (err) {
-      await appAlert({ title: 'Could not remove', message: getApiErrorMessage(err, 'Failed to deactivate') });
+      await appAlert({ title: 'Could not update account status', message: getApiErrorMessage(err, 'Try again or check your permissions.') });
     }
   }
 
@@ -354,7 +364,23 @@ export default function Employees() {
         }}
         list={
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="p-3">
+          <div className="space-y-2 p-3">
+            {canManagePeople && (
+              <select
+                aria-label="Employee account status"
+                className="input text-sm"
+                value={showInactive ? 'inactive' : 'active'}
+                onChange={(event) => {
+                  setSelected(null);
+                  setEditing(false);
+                  setLoading(true);
+                  setShowInactive(event.target.value === 'inactive');
+                }}
+              >
+                <option value="active">Active employees</option>
+                <option value="inactive">Inactive employees</option>
+              </select>
+            )}
             <div className="relative">
               <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-foreground-muted" />
               <input
@@ -376,7 +402,7 @@ export default function Employees() {
               <ErrorBanner message={loadError} onRetry={() => void fetchEmployees()} className="m-3" />
             ) : filtered.length === 0 ? (
               <EmptyState
-                title={search.trim() ? 'No matching employees' : 'No employees yet'}
+                title={search.trim() ? 'No matching employees' : showInactive ? 'No inactive employees' : 'No employees yet'}
                 description={
                   search.trim()
                     ? 'Try another name or clear the search.'
@@ -412,19 +438,6 @@ export default function Employees() {
                     <p className="text-sm font-medium text-foreground truncate">{emp.firstName} {emp.lastName}</p>
                     <p className="text-xs text-foreground-muted truncate">{formatStaffTitle(emp)}</p>
                   </div>
-                  {canManagePeople && !['Partner', 'Admin'].includes(emp.role) && (
-                    <button
-                      type="button"
-                      className="p-1.5 rounded hover:bg-red-50 text-foreground-muted hover:text-red-600"
-                      aria-label={`Remove ${emp.firstName}`}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        void deactivateEmployee(emp);
-                      }}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  )}
                   <Status
                     status={normalizePresenceStatus(emp.presenceStatus)}
                     className="shrink-0 border-0 bg-transparent px-0 py-0 shadow-none"
@@ -475,10 +488,19 @@ export default function Employees() {
                     <p className="text-xs text-foreground-muted mt-0.5">Reports to: {selected.reportsTo.firstName} {selected.reportsTo.lastName}</p>
                   )}
                 </div>
-                {canEdit && !editing && tab !== 'documents' && (
-                  <Button type="button" variant="outline" size="sm" className="gap-1.5 sm:ml-auto" onClick={startEdit}>
-                    <Edit size={14} /> Edit
-                  </Button>
+                {!editing && (
+                  <div className="flex flex-wrap gap-2 sm:ml-auto">
+                    {canEdit && tab !== 'documents' && (
+                      <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={startEdit}>
+                        <Edit size={14} /> Edit
+                      </Button>
+                    )}
+                    {canManagePeople && selected.id !== user?.id && !['Partner', 'Admin', 'Client'].includes(selected.role) && (
+                      <Button type="button" variant="outline" size="sm" className={selected.isActive === false ? undefined : 'gap-1.5 text-destructive'} onClick={() => void changeEmployeeStatus(selected)}>
+                        {selected.isActive === false ? 'Reactivate account' : <><Trash2 size={14} /> Deactivate account</>}
+                      </Button>
+                    )}
+                  </div>
                 )}
                 {editing && (
                   <div className="flex items-center gap-2 sm:ml-auto">

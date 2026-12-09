@@ -9,7 +9,8 @@ import {
   SpinnerGap as Loader2,
 } from '@phosphor-icons/react';
 import api from '../../services/api';
-import { appAlert } from '../../context/AppDialogContext';
+import { appAlert, appConfirm } from '../../context/AppDialogContext';
+import { useAuth } from '../../context/AuthContext';
 import type { User, Role } from '../../types';
 import { getApiErrorMessage } from '@/lib/formPayload';
 
@@ -213,6 +214,7 @@ function CreateUserForm({
 }
 
 export default function SettingsUsersTab() {
+  const { user: actor } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [search, setSearch] = useState('');
@@ -220,21 +222,27 @@ export default function SettingsUsersTab() {
   const [showCreate, setShowCreate] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [resetUser, setResetUser] = useState<User | null>(null);
+  const canManageUsers = ['Partner', 'Admin', 'HR'].includes(actor?.role ?? '');
+  const canManageAccount = (target: User) =>
+    canManageUsers && target.id !== actor?.id &&
+    !(actor?.role === 'HR' && ['Partner', 'Admin'].includes(target.role));
 
   const fetchData = useCallback(async () => {
     try {
       const [usersRes, rolesRes] = await Promise.all([
         api.get('/admin/users'),
-        api.get('/admin/roles'),
+        canManageUsers ? api.get<Role[]>('/admin/roles') : Promise.resolve({ data: [] }),
       ]);
       setUsers(usersRes.data);
-      setRoles(rolesRes.data);
+      setRoles((rolesRes.data as Role[]).filter((role) =>
+        actor?.role !== 'HR' || !['Partner', 'Admin'].includes(role.name)
+      ));
     } catch (err) {
       console.error('Failed to fetch users:', err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [actor?.role, canManageUsers]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -244,9 +252,14 @@ export default function SettingsUsersTab() {
       .includes(search.toLowerCase())
   );
 
-  const handleToggleActive = async (userId: string, isActive: boolean) => {
+  const handleToggleActive = async (target: User) => {
+    if (target.isActive && !(await appConfirm({
+      title: `Deactivate ${target.firstName} ${target.lastName}?`,
+      message: 'They will lose access, and their records will be kept.',
+      confirmLabel: 'Deactivate account',
+    }))) return;
     try {
-      await api.put(`/admin/users/${userId}`, { isActive: !isActive });
+      await api.put(`/admin/users/${target.id}`, { isActive: !target.isActive });
       fetchData();
     } catch (err) {
       await appAlert({ title: 'Could not update user', message: getApiErrorMessage(err, 'Failed to update user status') });
@@ -279,9 +292,11 @@ export default function SettingsUsersTab() {
             className="pl-9"
           />
         </div>
-        <Button onClick={() => setShowCreate(true)}>
-          <UserPlus size={16} className="mr-2" /> Add User
-        </Button>
+        {canManageUsers && (
+          <Button onClick={() => setShowCreate(true)}>
+            <UserPlus size={16} className="mr-2" /> Add User
+          </Button>
+        )}
       </div>
 
       <Dialog open={showCreate} onOpenChange={setShowCreate}>
@@ -345,6 +360,7 @@ export default function SettingsUsersTab() {
                     <button
                       type="button"
                       onClick={() => setEditingId(u.id)}
+                      disabled={!canManageAccount(u)}
                       className="flex items-center gap-1 group"
                     >
                       <RoleBadge role={u.role} />
@@ -356,7 +372,9 @@ export default function SettingsUsersTab() {
                 <TableCell className="text-center">
                   <button
                     type="button"
-                    onClick={() => handleToggleActive(u.id, u.isActive)}
+                    onClick={() => void handleToggleActive(u)}
+                    disabled={!canManageAccount(u)}
+                    aria-label={`${u.isActive ? 'Deactivate' : 'Reactivate'} ${u.firstName} ${u.lastName}`}
                     className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-1 rounded ${
                       u.isActive
                         ? 'bg-success/15 text-success'
@@ -373,6 +391,7 @@ export default function SettingsUsersTab() {
                       variant="ghost"
                       size="icon"
                       onClick={() => setResetUser(u)}
+                      disabled={!canManageAccount(u)}
                       title="Reset password"
                       className="h-8 w-8"
                     >
@@ -382,6 +401,7 @@ export default function SettingsUsersTab() {
                       variant="ghost"
                       size="icon"
                       onClick={() => setEditingId(u.id)}
+                      disabled={!canManageAccount(u)}
                       title="Change role"
                       className="h-8 w-8"
                     >

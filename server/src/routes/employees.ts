@@ -186,9 +186,18 @@ router.get('/', requirePermission('employees', 'view'), async (req: AuthRequest,
     if (!requireFirm(req, res)) return;
     const { role, firmId, id: userId } = req.user!;
     const { search, department } = req.query;
+    const inactive = req.query.status === 'inactive';
+    if (inactive && !['Partner', 'Admin', 'HR'].includes(role)) {
+      res.status(403).json({ error: 'You do not have permission to view inactive employees' });
+      return;
+    }
     const showSensitive = canViewSensitiveEmployeeData(role, await getUserPermissionKeys(userId, role));
 
-    const where: Record<string, unknown> = { firmId, isActive: true };
+    const where: Record<string, unknown> = {
+      firmId,
+      isActive: !inactive,
+      ...(inactive ? { role: { notIn: ['Partner', 'Admin', 'Client'] } } : {}),
+    };
     if (isSelfOnlyEmployeeRole(role)) {
       where.id = userId;
     }
