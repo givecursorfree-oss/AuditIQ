@@ -1,7 +1,7 @@
 # Hostinger KVM 2 (2 vCPU / 8 GB) — production compose
 # Usage: docker compose -f docker-compose.kvm2.yml --env-file .env.kvm2 up -d --build
 #
-# Includes Tika + PaddleOCR (receipt/document text). Typesense still off (MySQL search).
+# Tika + PaddleOCR extract text. Typesense provides keyword search with MySQL fallback.
 # mem_limit is required — deploy.resources.limits is ignored outside Swarm and Paddle
 # can OOM-kill the Node API (nginx then returns 502).
 
@@ -24,6 +24,17 @@ services:
       retries: 10
       start_period: 30s
     mem_limit: 1280m
+
+  typesense:
+    image: typesense/typesense:29.0
+    restart: unless-stopped
+    environment:
+      TYPESENSE_DATA_DIR: /data
+      TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:?Set a private Typesense key in .env.kvm2}
+    volumes:
+      - typesense_kvm2_data:/data
+    mem_limit: 1024m
+    cpus: 0.75
 
   tika:
     image: apache/tika:3.3.0.0-full
@@ -55,8 +66,8 @@ services:
       MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-25}
       VAULT_ENCRYPTION_KEY: ${VAULT_ENCRYPTION_KEY:?VAULT_ENCRYPTION_KEY must be set}
       SEMANTIC_SEARCH_ENABLED: "false"
-      TYPESENSE_HOST: http://127.0.0.1:8108
-      TYPESENSE_API_KEY: unused-on-kvm2
+      TYPESENSE_HOST: http://typesense:8108
+      TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:?Set a private Typesense key in .env.kvm2}
       TIKA_URL: http://tika:9998
       PADDLE_OCR_URL: http://paddleocr:8090
       ALLOW_STAFF_REGISTRATION: ${ALLOW_STAFF_REGISTRATION:-false}
@@ -109,6 +120,7 @@ services:
       - ssl
 
 volumes:
+  typesense_kvm2_data:
   mysql_data:
   server_logs:
   document_uploads:

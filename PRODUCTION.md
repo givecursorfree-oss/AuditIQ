@@ -2,7 +2,7 @@
 
 ## 8 GB VPS (Hostinger KVM 2) — use this now
 
-**Do not** run full `docker-compose.yml` on 8 GB RAM if you also need Typesense (extra ~2 GB). kvm2 already includes **Tika + PaddleOCR** for documents/receipts; search stays on MySQL.
+The 8 GB stack runs Tika, PaddleOCR and a private 1 GB Typesense keyword index with MySQL fallback. Embeddings are disabled. Set `TYPESENSE_API_KEY` in `.env.kvm2` using a new value from `openssl rand -hex 32`.
 
 ```bash
 cp .env.kvm2.example .env.kvm2
@@ -114,7 +114,7 @@ Creates under `./backups/`:
 
 - `auditiq_*.sql.gz` — MySQL
 - `uploads_*.tar.gz` — document files volume
-- `typesense_*.tar.gz` — search index (only if Typesense is running; skip on kvm2)
+- `typesense_*.tar.gz` — search index when the volume exists
 
 Cron example (daily 2am):
 
@@ -132,7 +132,7 @@ CI runs authz unit tests on every push.
 
 ## Security checklist
 
-- [ ] On 8 GB: running `docker-compose.kvm2.yml` (Tika + PaddleOCR in-compose; no Typesense)
+- [ ] On 8 GB: running `docker-compose.kvm2.yml` with keyword search
 - [ ] Typesense **not** exposed on public ports (if using full compose)
 - [ ] HTTPS via `./scripts/enable-https.sh`
 - [ ] `ALLOW_STAFF_REGISTRATION=false`
@@ -142,9 +142,9 @@ CI runs authz unit tests on every push.
 
 ## Document search
 
-- **kvm2 (8 GB):** MySQL text search + `pdf-parse` for PDFs. Typesense/Tika reported as unreachable in health — expected.
+- **kvm2 (8 GB):** Search for an indexed filename and check that the API reports Typesense as healthy.
 - **Full stack:** Upload a PDF in **Document Library** → search a word inside the file. Needs Typesense + Tika.
 
 ## Health
 
-`GET /api/health` — database must be `ok`. On kvm2, Typesense/Tika may be `unreachable` (normal).
+`GET /api/health` — check that database, Typesense, Tika and PaddleOCR report `ok`.

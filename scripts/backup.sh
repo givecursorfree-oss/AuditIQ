@@ -29,6 +29,9 @@ if [[ -z "$COMPOSE_PROJECT_NAME" ]]; then
 fi
 UPLOADS_VOLUME="${COMPOSE_PROJECT_NAME}_document_uploads"
 TYPESENSE_VOLUME="${COMPOSE_PROJECT_NAME}_typesense_data"
+if [[ "$MODE" == docker ]] && docker volume inspect "${COMPOSE_PROJECT_NAME}_typesense_kvm2_data" >/dev/null 2>&1; then
+  TYPESENSE_VOLUME="${COMPOSE_PROJECT_NAME}_typesense_kvm2_data"
+fi
 
 mkdir -p "$BACKUP_DIR"
 
