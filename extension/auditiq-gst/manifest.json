@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "AuditIQ Portal Login",
+  "version": "1.0.0",
+  "description": "Opens GST from AuditIQ in a new tab and fills the login and CAPTCHA.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://api.mkdandeker.com/*",
+    "https://auditiq.mkdandeker.com/*",
+    "http://localhost:3001/*",
+    "http://localhost:5173/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://auditiq.mkdandeker.com/*", "http://localhost:5173/*"],
+      "js": ["app.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://services.gst.gov.in/services/login*"],
+      "js": ["gst.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

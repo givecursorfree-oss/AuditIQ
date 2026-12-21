@@ -1,4 +1,5 @@
 import api from '../services/api';
+import { resolveApiBaseUrl } from './apiBase';
 
 export type AutoLoginPortal = 'GST' | 'Income_Tax' | 'TRACES';
 
@@ -54,7 +55,17 @@ type PortalLoginResponse = {
 
 export async function openVaultPortalLogin(entry: VaultPortalEntry): Promise<string> {
   const portal = resolveAutoLoginPortal(entry.portalName);
-  if (!portal) {
+  if (portal === 'GST' && document.documentElement.dataset.auditiqExtension) {
+    const { data } = await api.post<{ token: string; loginUrl: string }>('/portals/handoff', {
+      portal, clientId: entry.clientId, vaultEntryId: entry.id,
+    });
+    window.postMessage({
+      type: 'AUDITIQ_PORTAL_LOGIN', token: data.token, url: data.loginUrl,
+      apiBase: new URL(resolveApiBaseUrl(), window.location.origin).href,
+    }, window.location.origin);
+    return 'GST opened in a new tab.';
+  }
+  if (!portal || portal === 'GST') {
     const url = MANUAL_PORTAL_URLS[entry.portalName];
     if (url) {
       window.open(url, '_blank', 'noopener,noreferrer');
