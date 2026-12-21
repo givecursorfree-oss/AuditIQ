@@ -408,6 +408,7 @@ router.post(
       });
 
       const emailParams = {
+        requestAuthor: isDataRequestCategory(tpl.category) ? { userId: req.user!.id, firmId: req.user!.firmId! } : undefined,
         to: client.contactEmail,
         cc: teamCc.cc,
         subject: filledSubject,

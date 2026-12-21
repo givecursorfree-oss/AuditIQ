@@ -124,7 +124,8 @@ router.post(
           return;
         }
       }
-      const { scheduledAt, ...email } = body;
+      const { scheduledAt, ...message } = body;
+      const email = { ...message, requestAuthor: { userId: req.user!.id, firmId } };
       const result = scheduledAt
         ? await scheduleEmail(email, scheduledAt)
         : await sendEmail(email);

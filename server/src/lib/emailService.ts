@@ -1,3 +1,4 @@
+import { resolveMailSender, type RequestAuthor } from './mailSender.js';
 import prisma from './prisma.js';
 import { getEnv } from './env.js';
 import logger from './logger.js';
@@ -13,6 +14,7 @@ import { mailCtaButton, staffAppUrl } from './mailCta.js';
 // Gmail SMTP (smtp.gmail.com + SMTP_USER) also stores a copy in that mailbox's Sent folder.
 
 export interface EmailParams {
+  requestAuthor?: RequestAuthor;
   to: string;
   cc?: string;
   subject: string;
@@ -181,13 +183,15 @@ export async function sendEmail(
   params: EmailParams
 ): Promise<{ id: string; status: string; previewUrl?: string; messageId?: string }> {
   const env = getEnv();
+  const sender = await resolveMailSender(env, params.requestAuthor);
   const messageId =
     normalizeMessageId(params.messageId) ||
-    buildStableMessageId(messageIdDomainFromAddress(env.SMTP_FROM || env.SMTP_USER));
+    buildStableMessageId(messageIdDomainFromAddress(sender || env.SMTP_USER));
   const gmailSentCopy = (env.SMTP_HOST || '').toLowerCase().includes('gmail.com');
   const metaBase: Record<string, unknown> = {
     ...(params.metadata || {}),
     messageId,
+    sender,
     ...(params.teamUserIds?.length ? { teamUserIds: params.teamUserIds } : {}),
     ...(gmailSentCopy ? { gmailSentCopy: true } : {}),
   };
@@ -196,7 +200,7 @@ export async function sendEmail(
   try {
     const tx = await getTransporter();
     const info = await tx.sendMail({
-      from: env.SMTP_FROM,
+      from: sender,
       to: params.to,
       cc: params.cc,
       subject: params.subject,
@@ -222,7 +226,7 @@ export async function sendEmail(
     await recordOutboundThreadMessage({
       messageId: resolvedId,
       subject: params.subject,
-      fromAddress: env.SMTP_FROM,
+      fromAddress: sender,
       toAddress: params.to,
       ccAddress: params.cc,
       bodyHtml: params.body,
@@ -310,6 +314,7 @@ export async function scheduleEmail(
       templateKey: params.templateKey || 'other',
       metadata: JSON.stringify({
         ...(params.metadata || {}),
+        requestAuthor: params.requestAuthor,
         ...(params.teamUserIds?.length ? { teamUserIds: params.teamUserIds } : {}),
       }),
       attachments: params.attachments ? JSON.stringify(params.attachments) : undefined,
@@ -409,7 +414,12 @@ export async function processEmailOutbox(
       const teamUserIds = Array.isArray(metadata.teamUserIds)
         ? metadata.teamUserIds.filter((x): x is string => typeof x === 'string')
         : undefined;
+      const author = metadata.requestAuthor as Partial<RequestAuthor> | undefined;
+      if (author !== undefined && (!author || typeof author.userId !== 'string' || typeof author.firmId !== 'string')) {
+        throw new Error('Invalid scheduled request author');
+      }
       await sendEmail({
+        requestAuthor: author as RequestAuthor | undefined,
         to: outbox.toAddress,
         cc: outbox.ccAddress ?? undefined,
         subject: outbox.subject,
