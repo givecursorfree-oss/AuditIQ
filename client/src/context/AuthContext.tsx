@@ -6,7 +6,6 @@ import { formatApiError, isApiNetworkFailure } from '@/lib/apiErrors';
 
 export type LoginResult =
   | { kind: 'success'; user: User }
-  | { kind: 'link-google'; email: string }
   | { kind: '2fa-required'; preAuthToken: string };
 
 interface AuthContextType {
@@ -89,7 +88,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(async (email: string, password: string, googleCredential?: string): Promise<LoginResult> => {
     const { data } = await api.post('/auth/login', { email, password, googleCredential });
-    if (data.linkRequired) return { kind: 'link-google', email: data.email };
 
     if (data.twoFactorRequired && data.preAuthToken) {
       return { kind: '2fa-required', preAuthToken: data.preAuthToken };

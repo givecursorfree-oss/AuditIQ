@@ -1,5 +1,5 @@
-import api from '@/services/api';
-import { useState, useEffect, useRef } from 'react';
+import { GoogleButton } from '@/components/GoogleButton';
+import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { Eye, EyeSlash as EyeOff, ArrowRight, ShieldCheck, Key as KeyRound } from '@phosphor-icons/react';
 import { LiquidGlassCard } from '@/components/ui/liquid-glass-card';
@@ -110,22 +110,12 @@ export default function Login() {
 
   const extractError = (err: unknown): string => formatApiError(err, 'login');
 
-  const [linkCredential, setLinkCredential] = useState<string>();
   const signIn = async (address: string, secret: string, credential?: string) => {
     setError('');
     setInfoMsg('');
     setLoading(true);
     try {
       const result = await login(address, secret, credential);
-      if (result.kind === 'link-google' && credential) {
-        setEmail(result.email);
-        setPassword('');
-        setLinkCredential(credential);
-        setInfoMsg('Enter your AuditIQ password once to link this Google account.');
-        return;
-      }
-      if (result.kind === 'link-google') return;
-      setLinkCredential(undefined);
       if (result.kind === '2fa-required') {
         setPreAuthToken(result.preAuthToken);
         setTotpCode('');
@@ -141,7 +131,7 @@ export default function Login() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void signIn(email, password, linkCredential);
+    void signIn(email, password);
   };
 
   const handleTwoFactorSubmit = async (e: React.FormEvent) => {
@@ -293,7 +283,6 @@ export default function Login() {
               <input
                 type="email"
                 id="login-email"
-                readOnly={!!linkCredential}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder=" "
@@ -341,7 +330,7 @@ export default function Login() {
               disabled={loading}
               className="btn-primary w-full py-3.5 flex items-center justify-center gap-2 disabled:opacity-70 disabled:pointer-events-none mt-2"
             >
-                {linkCredential && !loading ? 'Link Google account and sign in' : loading ? 'Signing in…' : 'Sign in'}
+                {loading ? 'Signing in…' : 'Sign in'}
                 {!loading && <ArrowRight size={18} />}
               </button>
             {loading ? (
@@ -350,11 +339,7 @@ export default function Login() {
           </form>
           )}
 
-          {!preAuthToken && (linkCredential ? (
-            <button type="button" className="mt-3 text-sm text-primary" onClick={() => {
-              setLinkCredential(undefined); setInfoMsg(''); setPassword(''); setError('');
-            }}>Cancel linking</button>
-          ) : <WorkspaceButton onCredential={token => void signIn('', '', token)} />)}
+          {!preAuthToken && <GoogleButton onCredential={token => void signIn('', '', token)} />}
 
           {import.meta.env.DEV && (
             <p className="mt-4 text-xs text-foreground-muted text-center sm:text-left">
@@ -428,40 +413,4 @@ export default function Login() {
       </section>
     </div>
   );
-}
-
-
-type GoogleIdentity = {
-  initialize(config: { client_id: string; nonce: string; hd: string; callback: (r: { credential: string }) => void }): void;
-  renderButton(target: HTMLElement, options: Record<string, string>): void;
-};
-
-function WorkspaceButton({ onCredential }: { onCredential: (token: string) => void }) {
-  const target = useRef<HTMLDivElement>(null);
-  const latest = useRef(onCredential);
-  useEffect(() => { latest.current = onCredential; }, [onCredential]);
-  useEffect(() => {
-    let active = true;
-    const button = target.current;
-    const identity = () => (window as Window & { google?: { accounts?: { id?: GoogleIdentity } } }).google?.accounts?.id;
-    void api.get('/auth/google/config').then(({ data }) => {
-      if (!active || !data.enabled || !button) return;
-      function render() {
-        const sdk = identity();
-        if (!active || !button || !sdk) return;
-        sdk.initialize({ client_id: data.clientId, nonce: data.nonce, hd: data.domain,
-          callback: ({ credential }) => { if (active) latest.current(credential); } });
-        button.replaceChildren();
-        sdk.renderButton(button, { theme: 'outline', size: 'large', text: 'signin_with' });
-      }
-      if (identity()) return render();
-      const script = document.createElement('script');
-      script.src = 'https://accounts.google.com/gsi/client';
-      script.async = true;
-      script.onload = render;
-      document.head.appendChild(script);
-    }).catch(() => { /* Password sign-in remains available. */ });
-    return () => { active = false; };
-  }, []);
-  return <div className="mt-4 flex justify-center" ref={target} />;
 }

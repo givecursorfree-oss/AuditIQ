@@ -661,38 +661,64 @@ router.post('/consume-portal-handoff', async (req: Request, res: Response): Prom
 const googleNonceCookie = 'auditiq_google_nonce';
 
 router.get('/google/config', (_req, res) => {
-  const { GOOGLE_CLIENT_ID: clientId, GOOGLE_WORKSPACE_DOMAIN: domain, NODE_ENV } = getEnv();
+  const { GOOGLE_CLIENT_ID: clientId, NODE_ENV } = getEnv();
   res.set('Cache-Control', 'no-store');
-  if (!clientId || !domain) { res.json({ enabled: false }); return; }
+  if (!clientId) { res.json({ enabled: false }); return; }
   const nonce = generateToken(24);
   res.cookie(googleNonceCookie, nonce, {
     httpOnly: true, secure: NODE_ENV === 'production', sameSite: 'lax',
     path: '/api/auth/login', maxAge: 15 * 60 * 1000,
   });
-  res.json({ enabled: true, clientId, domain, nonce });
+  res.json({ enabled: true, clientId, nonce });
 });
 
-async function completeStaffLogin(req: Request, res: Response, user: LoginUser, google?: { subject: string; email: string }) {
-  if (google) {
-    if (user.role === 'Client' || !user.firmId || user.email.toLowerCase() !== google.email ||
-        (user.googleSubject && user.googleSubject !== google.subject)) {
-      res.status(403).json({ error: 'This Google account cannot be linked.' });
-      return;
-    }
-    if (!user.googleSubject) {
-      await prisma.$transaction(async tx => {
-        const result = await tx.user.updateMany({
-          where: { id: user.id, email: user.email, googleSubject: null, isActive: true, passwordHash: user.passwordHash },
-          data: { googleSubject: google.subject, emailVerified: true },
-        });
-        if (result.count !== 1) throw new Error('Account changed during linking');
-        await tx.auditLog.create({ data: { action: 'GOOGLE_ACCOUNT_LINKED', entity: 'User',
-          entityId: user.id, userId: user.id, ipAddress: clientIp(req) } });
-      });
-    }
+router.get('/google/link', authenticate, async (req: AuthRequest, res) => {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id },
+    select: { googleSubject: true, googleEmail: true, email: true } });
+  res.set('Cache-Control', 'no-store');
+  const nonce = generateToken(24);
+  res.cookie('auditiq_link_nonce', nonce, { httpOnly: true, secure: getEnv().NODE_ENV === 'production',
+    sameSite: 'strict', path: '/api/auth/google/link', maxAge: 600000 });
+  res.json({ linked: !!user.googleSubject, email: user.googleSubject ? user.googleEmail || user.email : null,
+    enabled: !!getEnv().GOOGLE_CLIENT_ID, clientId: getEnv().GOOGLE_CLIENT_ID, nonce: hashToken(nonce + user.email + req.user!.id) });
+});
+
+router.post('/google/link', authenticate, async (req: AuthRequest, res) => {
+  const { password, credential, unlink } = req.body ?? {};
+  const id = req.user!.id;
+  const user = await prisma.user.findUnique({ where: { id } });
+  const nonce = req.cookies?.auditiq_link_nonce;
+  if (!user?.isActive || !nonce || user.mustChangePassword || isLocked(user) ||
+      typeof password !== 'string' || !password || !await bcrypt.compare(password, user.passwordHash)) {
+    res.status(403).json({ error: 'Check your AuditIQ password or reopen account settings.' });
+    return;
   }
-  await issueSession(req, res, user);
-}
+  const identity = unlink !== true && typeof credential === 'string' && credential.length < 8192
+    ? await verifyWorkspaceLogin(credential, hashToken(nonce + user.email + id)).catch(() => null) : null;
+  if (unlink !== true && !identity) {
+    res.status(400).json({ error: 'Choose a verified Google account and try again.' });
+    return;
+  }
+  if (Boolean(user.googleSubject) !== (unlink === true)) {
+    res.status(409).json({ error: 'Reopen settings to see your current link.' });
+    return;
+  }
+  try {
+    await prisma.$transaction(async tx => {
+      const updated = await tx.user.updateMany({
+        where: { id, isActive: true, passwordHash: user.passwordHash, googleSubject: user.googleSubject },
+        data: { googleSubject: identity?.subject ?? null, googleEmail: identity?.email ?? null },
+      });
+      if (!updated.count) throw new Error('Link changed');
+      await tx.auditLog.create({ data: { action: identity ? 'GOOGLE_ACCOUNT_LINKED' : 'GOOGLE_ACCOUNT_UNLINKED',
+        entity: 'User', entityId: id, userId: id, ipAddress: clientIp(req) } });
+    });
+    res.clearCookie('auditiq_link_nonce', { path: '/api/auth/google/link' });
+    res.json({ linked: !!identity, email: identity?.email });
+  } catch {
+    res.status(409).json({ error: 'Could not update this link. A Google account can only be linked once.' });
+  }
+});
 
 // POST /api/auth/login
 router.post('/login', async (req: Request, res: Response): Promise<void> => {
@@ -702,7 +728,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       ? await verifyWorkspaceLogin(credential, req.cookies?.[googleNonceCookie]).catch(() => null)
       : null;
     if (credential !== undefined && !google) {
-      res.status(401).json({ error: 'Choose your organization Google account or reload the sign-in page.' });
+      res.status(401).json({ error: 'Choose a verified Google account or reload the sign-in page.' });
       return;
     }
     const data = google
@@ -710,13 +736,20 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       : loginSchema.parse(req.body);
     const email = normalizeEmail(data.email);
 
-    let user = await findLoginUser(email);
+    let user = google ? await prisma.user.findUnique({
+      where: { googleSubject: google.subject },
+      include: { roleRef: { select: { id: true, name: true } }, firm: { select: { id: true, name: true } } },
+    }) : await findLoginUser(email);
+    if (google && (!user?.isActive || user.googleSubject !== google.subject)) {
+      res.status(403).json({ error: 'Sign in with your AuditIQ password and link Google in account settings first.' });
+      return;
+    }
     let pendingLegacyMigration: string | null = null;
 
     // Legacy accounts registered before email normalization: locate them, but
     // only migrate the email AFTER the password is verified — an unauthenticated
     // request must never be able to rewrite account emails.
-    if (!user) {
+    if (!google && !user) {
       const legacyEmail = data.email.trim();
       if (legacyEmail !== email) {
         const legacyUser = await findLoginUser(legacyEmail);
@@ -742,15 +775,6 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    if (google && (!user.firmId || user.role === 'Client' ||
-        (user.googleSubject && user.googleSubject !== google.subject))) {
-      res.status(403).json({ error: 'This Google identity does not match the existing staff account.' });
-      return;
-    }
-    if (google && !user.googleSubject && !data.password) {
-      res.json({ linkRequired: true, email: google.email });
-      return;
-    }
     const valid = (google && user.googleSubject === google.subject) ||
       await bcrypt.compare(data.password, user.passwordHash);
     if (!valid) {
@@ -801,7 +825,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    await completeStaffLogin(req, res, user, google ?? undefined);
+    await issueSession(req, res, user);
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed', details: err.errors });
@@ -864,11 +888,11 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    if (payload.google && payload.version !== hashToken(user.passwordHash)) {
+    if (payload.google && (payload.version !== hashToken(user.passwordHash) || user.googleSubject !== payload.google.subject)) {
       res.status(401).json({ error: 'Sign in again after the password change.' });
       return;
     }
-    await completeStaffLogin(req, res, user, payload.google);
+    await issueSession(req, res, user);
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed' });

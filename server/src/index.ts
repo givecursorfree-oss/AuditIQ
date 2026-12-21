@@ -302,6 +302,7 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(
   [
     '/api/auth/login',
+    '/api/auth/google/link',
     '/api/auth/register',
     '/api/auth/register-client',
     '/api/auth/forgot-password',

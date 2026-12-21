@@ -1,0 +1,80 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ShieldCheck, Lightning, X } from '@phosphor-icons/react';
+import api from '@/services/api';
+import { GoogleButton } from './GoogleButton';
+
+type LinkState = { linked: boolean; email?: string; clientId: string; nonce: string; enabled: boolean };
+
+export function GoogleSettingsButton() {
+  const [open, setOpen] = useState(false);
+  return <div className="mb-5"><button className="btn-secondary" onClick={() => setOpen(true)}>Google sign-in</button>
+    {open && <GoogleSettings close={() => setOpen(false)} />}</div>;
+}
+
+export function GoogleSettings({ close }: { close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [config, setConfig] = useState<LinkState>();
+  const [step, setStep] = useState<'intro' | 'choose' | 'confirm' | 'done'>('intro');
+  const [credential, setCredential] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    const controller = new AbortController();
+    void api.get<LinkState>('/auth/google/link', { signal: controller.signal })
+      .then(({ data }) => setConfig(data))
+      .catch(() => { if (!controller.signal.aborted) setError('Could not load account settings. Reopen to try again.'); });
+    return () => { controller.abort(); node.close(); };
+  }, []);
+  async function confirm() {
+    if (!config || !password || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { data } = await api.post('/auth/google/link', { password, credential, unlink: config.linked });
+      setConfig(data);
+      setStep('done');
+      setCredential('');
+    } catch (err) {
+      setError((err as { response?: {data?: {error?: string}} }).response?.data?.error || 'Could not update Google sign-in. Try again.');
+    } finally {
+      setBusy(false);
+      setPassword('');
+    }
+  }
+  const linked = config?.linked;
+  return createPortal(
+    <dialog ref={dialog} aria-labelledby="google-title" onCancel={close}
+      className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-[486px] max-h-[92dvh] overflow-auto rounded-[28px] border border-zinc-200 bg-white p-5 text-[#161421] shadow-xl backdrop:bg-zinc-950/30 sm:p-6">
+      <button type="button" onClick={close} aria-label="Close account settings" className="absolute top-3 right-3 grid size-10 place-items-center rounded-full bg-zinc-100 hover:bg-zinc-200"><X size={17} /></button>
+      <div className="mt-8 mb-10 text-center text-[40px] font-bold tracking-[-0.055em] text-[#604ce3]">AuditIQ</div>
+      <h2 id="google-title" className="mb-8 text-center text-[26px] font-semibold leading-[1.18] tracking-tight">
+        {step === 'done' ? (linked ? 'Google account linked' : 'Google account unlinked') :
+          step === 'confirm' ? 'Confirm your identity' : linked ? 'Your linked Google account' :
+          <>Connect your <span className="text-[#604ce3]">Google</span><br />account to AuditIQ</>}
+      </h2>
+      {linked && <p className="mb-6 break-all text-center font-medium">{config.email}</p>}
+      {!linked && step === 'intro' && <div className="space-y-5 rounded-xl border border-zinc-100 bg-[#f7f7fa] p-5 text-[15px]">
+        <div className="flex gap-2"><ShieldCheck size={21} weight="fill" className="shrink-0" /><div><strong>Private sign-in</strong><p className="mt-1 text-zinc-600">Linking doesn’t give AuditIQ access to your Gmail messages or Drive files.</p></div></div>
+        <div className="flex gap-2"><Lightning size={21} weight="fill" className="shrink-0" /><div><strong>Same AuditIQ account</strong><p className="mt-1 text-zinc-600">Choose a personal or work Google account. Your work email, files and permissions stay the same.</p></div></div>
+      </div>}
+      {step === 'choose' && config && <GoogleButton config={config} onCredential={token => { setCredential(token); setStep('confirm'); }} />}
+      <form onSubmit={e => { e.preventDefault(); if (step === 'confirm') void confirm(); else if (step === 'done') close(); else setStep(linked ? 'confirm' : 'choose'); }}>
+        {step === 'confirm' && <label className="block font-medium">AuditIQ password
+          <input type="password" autoComplete="current-password" required className="mt-2 block w-full rounded-xl border border-zinc-300 bg-white p-3" value={password} onChange={e => setPassword(e.target.value)} /></label>}
+        <p className="my-6 text-center text-sm leading-5 text-zinc-600">
+          {step === 'done' ? (linked ? 'Next time, choose Sign in with Google.' : 'Use your AuditIQ password to sign in.') :
+           linked ? 'Unlinking keeps your AuditIQ password active.' :
+           config && !config.enabled ? 'Google sign-in is unavailable.' : 'Only link a Google account you control.'}
+        </p>
+        {error && <p role="alert" className="mb-4 text-sm text-red-700">{error}</p>}
+        {step !== 'choose' && <button disabled={busy || (!config?.enabled && !linked && step !== 'done')}
+          className="w-full rounded-lg bg-[#171329] px-3 py-4 font-medium text-white hover:bg-[#30294c] disabled:opacity-50">
+          {busy ? 'Saving…' : step === 'done' ? 'Done' : linked ? 'Unlink Google account' : step === 'confirm' ? 'Confirm and link' : 'Connect your account'}
+        </button>}
+      </form>
+    </dialog>, document.body);
+}

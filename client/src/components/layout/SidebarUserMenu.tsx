@@ -1,3 +1,4 @@
+import { GoogleSettings } from '../GoogleSettings';
 import { useState } from 'react';
 import { CaretUp, Check, Key, Keyboard } from '@phosphor-icons/react';
 import { useAuth } from '../../context/AuthContext';
@@ -35,6 +36,7 @@ export default function SidebarUserMenu({ className }: { className?: string }) {
   const { user } = useAuth();
   const { myStatus, setMyStatus, updating } = usePresence();
   const { openShortcutsHelp } = useLayoutChrome();
+  const [googleOpen, setGoogleOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   if (!user) return null;
@@ -187,6 +189,9 @@ export default function SidebarUserMenu({ className }: { className?: string }) {
             </kbd>
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem onClick={() => setGoogleOpen(true)}>
+          <Key size={15} /> Account settings
+        </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() => setChangePasswordOpen(true)}
           className="flex items-center gap-2 cursor-pointer text-foreground"
@@ -195,6 +200,7 @@ export default function SidebarUserMenu({ className }: { className?: string }) {
           <span>Change password</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
+      {googleOpen && <GoogleSettings close={() => setGoogleOpen(false)} />}
       <UserChangePasswordDialog
         open={changePasswordOpen}
         onOpenChange={setChangePasswordOpen}
