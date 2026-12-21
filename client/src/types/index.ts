@@ -59,6 +59,7 @@ export interface Firm {
   expenseSubmissionWindowDays?: number;
   /** Max minutes between app check-in/out and biometric punch before HR flag */
   bioDeviationMinutes?: number;
+  requireTwoFactor?: boolean;
 }
 
 

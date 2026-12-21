@@ -44,10 +44,12 @@ export async function authenticate(
         isActive: true,
         twoFactorEnabled: true,
         mustChangePassword: true,
+        firm: { select: { requireTwoFactor: true } },
       },
     });
 
-    if (!user || !user.isActive || (['Admin', 'Partner'].includes(user.role) && !user.twoFactorEnabled)) {
+    if (!user || !user.isActive ||
+        (['Admin', 'Partner'].includes(user.role) && user.firm?.requireTwoFactor && !user.twoFactorEnabled)) {
       res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }

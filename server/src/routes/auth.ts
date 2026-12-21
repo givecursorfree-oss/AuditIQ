@@ -29,6 +29,9 @@ import { issueAccessToken, setTokensCookie } from '../lib/sessionCookies.js';
 const router = Router();
 
 const TWO_FA_ROLES = ['Partner', 'Admin'];
+/** Admin/Partner 2FA applies only after the firm's Admin switches it on. */
+const twoFactorRequired = (user: { role: string; firm?: { requireTwoFactor: boolean } | null }) =>
+  TWO_FA_ROLES.includes(user.role) && !!user.firm?.requireTwoFactor;
 
 const registerSchema = z.object({
   email: z.string().email(),
@@ -546,7 +549,7 @@ function findLoginUser(email: string) {
     where: { email },
     include: {
       roleRef: { select: { id: true, name: true } },
-      firm: { select: { id: true, name: true } },
+      firm: { select: { id: true, name: true, requireTwoFactor: true } },
     },
   });
 }
@@ -637,7 +640,7 @@ router.post('/consume-portal-handoff', async (req: Request, res: Response): Prom
       where: { id: payload.userId },
       include: {
         roleRef: { select: { id: true, name: true } },
-        firm: { select: { id: true, name: true } },
+        firm: { select: { id: true, name: true, requireTwoFactor: true } },
       },
     });
     if (!user || user.role !== 'Client' || !user.isActive) {
@@ -738,7 +741,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
 
     let user = google ? await prisma.user.findUnique({
       where: { googleSubject: google.subject },
-      include: { roleRef: { select: { id: true, name: true } }, firm: { select: { id: true, name: true } } },
+      include: { roleRef: { select: { id: true, name: true } }, firm: { select: { id: true, name: true, requireTwoFactor: true } } },
     }) : await findLoginUser(email);
     if (google && (!user?.isActive || user.googleSubject !== google.subject)) {
       res.status(403).json({ error: 'Sign in with your AuditIQ password and link Google in account settings first.' });
@@ -811,11 +814,11 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
 
     // TOTP 2FA — password alone is not enough when enabled
     if (google) res.clearCookie(googleNonceCookie, { path: '/api/auth/login' });
-    if (user.twoFactorEnabled && !user.totpSecret) {
-      res.status(403).json({ error: 'Contact your administrator to restore two-factor access.' });
-      return;
-    }
-    if (user.twoFactorEnabled || TWO_FA_ROLES.includes(user.role)) {
+    if (twoFactorRequired(user)) {
+      if (user.twoFactorEnabled && !user.totpSecret) {
+        res.status(403).json({ error: 'Contact your administrator to restore two-factor access.' });
+        return;
+      }
       const setupKey = user.twoFactorEnabled ? undefined : generateTotpSecret();
       const enrollment = setupKey ? encryptSecret(setupKey) : undefined;
       const preAuthToken = jwt.sign(
@@ -891,7 +894,7 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
       where: { id: payload.id },
       include: {
         roleRef: { select: { id: true, name: true } },
-        firm: { select: { id: true, name: true } },
+        firm: { select: { id: true, name: true, requireTwoFactor: true } },
       },
     });
     if (!user || !user.isActive || payload.version !== hashToken(user.passwordHash) ||
@@ -1073,7 +1076,7 @@ router.get('/me', authenticate, async (req: AuthRequest, res: Response): Promise
         mustChangePassword: true,
         roleRef: { select: { id: true, name: true } },
         hierarchyLevel: { select: { id: true, code: true, title: true } },
-        firm: { select: { id: true, name: true } },
+        firm: { select: { id: true, name: true, requireTwoFactor: true } },
       },
     });
 
@@ -1176,14 +1179,16 @@ router.post('/refresh', async (req: Request, res: Response): Promise<void> => {
 
     // Primary lookup by hash; fall back to legacy plaintext column for
     // sessions issued before this hardening (migrated to hash on rotation).
+    const include = { firm: { select: { requireTwoFactor: true } } };
     let user = await prisma.user.findUnique({
       where: { refreshTokenHash: hashToken(refreshToken) },
+      include,
     });
     if (!user) {
-      user = await prisma.user.findFirst({ where: { refreshToken } });
+      user = await prisma.user.findFirst({ where: { refreshToken }, include });
     }
 
-    if (!user || !user.isActive || (TWO_FA_ROLES.includes(user.role) && !user.twoFactorEnabled)) {
+    if (!user || !user.isActive || (twoFactorRequired(user) && !user.twoFactorEnabled)) {
       res.status(401).json({ error: 'Invalid refresh token' });
       return;
     }

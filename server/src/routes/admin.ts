@@ -625,11 +625,16 @@ const updateFirmSchema = z.object({
   website: optionalString,
   expenseSubmissionWindowDays: z.number().int().min(1).max(30).optional(),
   bioDeviationMinutes: z.number().int().min(0).max(240).optional(),
+  requireTwoFactor: z.boolean().optional(),
 });
 
 router.put('/firm', authorize('Partner', 'Admin', 'HR'), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const data = updateFirmSchema.parse(req.body);
+    if (data.requireTwoFactor !== undefined && req.user!.role !== 'Admin') {
+      res.status(403).json({ error: 'Only an Admin can change the two-factor requirement' });
+      return;
+    }
 
     if (req.user!.role === 'HR') {
       const keys = Object.keys(data).filter((k) => (data as Record<string, unknown>)[k] !== undefined);

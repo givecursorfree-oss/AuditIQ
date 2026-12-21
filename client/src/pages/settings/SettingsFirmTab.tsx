@@ -6,7 +6,7 @@ import {
   SpinnerGap as Loader2,
 } from '@phosphor-icons/react';
 import api from '../../services/api';
-import { appAlert } from '../../context/AppDialogContext';
+import { appAlert, appConfirm } from '../../context/AppDialogContext';
 import type { Firm } from '../../types';
 import { getApiErrorMessage, pickFormPayload } from '@/lib/formPayload';
 import { useAuth } from '../../context/AuthContext';
@@ -14,6 +14,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
 const FIRM_FIELD_KEYS = [
@@ -82,11 +83,32 @@ export default function SettingsFirmTab() {
     }
   };
 
+  const [savingTwoFactor, setSavingTwoFactor] = useState(false);
+  const toggleTwoFactor = async (requireTwoFactor: boolean) => {
+    if (requireTwoFactor && !(await appConfirm({
+      title: 'Require 2FA?',
+      message: 'Admins and Partners without an authenticator will be signed out and must set one up at their next sign-in.',
+      confirmLabel: 'Require 2FA',
+      cancelLabel: 'Cancel',
+    }))) return;
+    setSavingTwoFactor(true);
+    try {
+      const { data } = await api.put('/admin/firm', { requireTwoFactor });
+      setFirm(data);
+      setForm(data);
+    } catch (err) {
+      await appAlert({ title: 'Could not save', message: getApiErrorMessage(err, 'Failed to update two-factor setting') });
+    } finally {
+      setSavingTwoFactor(false);
+    }
+  };
+
   if (loading) {
     return <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>;
   }
 
   return (
+    <div className="space-y-6">
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
         <div>
@@ -163,5 +185,22 @@ export default function SettingsFirmTab() {
         </div>
       </CardContent>
     </Card>
+    {user?.role === 'Admin' && firm && (
+      <Card>
+        <CardHeader>
+          <CardTitle>Two-factor authentication</CardTitle>
+        </CardHeader>
+        <CardContent className="flex items-center justify-between gap-4">
+          <Label htmlFor="firm-require-2fa">Require 2FA for Admins and Partners</Label>
+          <Switch
+            id="firm-require-2fa"
+            checked={Boolean(firm.requireTwoFactor)}
+            disabled={savingTwoFactor}
+            onCheckedChange={toggleTwoFactor}
+          />
+        </CardContent>
+      </Card>
+    )}
+    </div>
   );
 }

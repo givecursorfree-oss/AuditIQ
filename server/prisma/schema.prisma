@@ -233,6 +233,8 @@ model Firm {
   expenseSubmissionWindowDays Int      @default(3)
   /// Max minutes |app check-in/out − biometric punch| before HR flag (bio import)
   bioDeviationMinutes         Int      @default(30)
+  /// Admin switch: when true, Admin and Partner sign-ins require TOTP 2FA
+  requireTwoFactor            Boolean  @default(false)
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
 
