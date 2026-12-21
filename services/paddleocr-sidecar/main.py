@@ -5,11 +5,14 @@ import os
 import tempfile
 from typing import Any
 
+import numpy as np
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from paddleocr import PaddleOCR
 
 app = FastAPI(title="AuditIQ PaddleOCR", version="1.0.0")
 _ocr: PaddleOCR | None = None
+_captcha_ocr: Any = None
+DIGITS = "0123456789"
 
 
 def get_ocr() -> PaddleOCR:
@@ -39,6 +42,18 @@ def lines_from_result(result: Any) -> list[str]:
     return lines
 
 
+def digits_from_probs(probs: Any, charset: list[str]) -> str:
+    """Greedy CTC decode restricted to blank + 0-9 (ddddocr 1.6 set_ranges returns empty text)."""
+    p = np.asarray(probs).reshape(-1, len(charset))
+    best = p[:, [0] + [charset.index(d) for d in DIGITS]].argmax(1)
+    out, prev = [], 0
+    for k in best:
+        if k and k != prev:
+            out.append(DIGITS[k - 1])
+        prev = k
+    return "".join(out)
+
+
 @app.get("/health")
 def health() -> dict[str, bool]:
     return {"ok": True}
@@ -66,3 +81,23 @@ async def extract(file: UploadFile = File(...)) -> dict[str, str]:
     finally:
         if path and os.path.exists(path):
             os.unlink(path)
+
+
+@app.post("/captcha/gst")
+async def gst_captcha(file: UploadFile = File(...)) -> dict[str, str]:
+    """Pre-fill guess for the GST login CAPTCHA (always 6 digits); empty when unsure."""
+    global _captcha_ocr
+    data = await file.read()
+    if not data or len(data) > 200_000:
+        raise HTTPException(status_code=400, detail="captcha image required (max 200 KB)")
+    if _captcha_ocr is None:
+        import ddddocr
+
+        # ponytail: generic model reads ~25-40% of GST captchas; train on storage/gst-captcha labels to improve
+        _captcha_ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
+    try:
+        r = _captcha_ocr.classification(data, probability=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="unreadable image") from exc
+    text = digits_from_probs(r["probabilities"], r["charset"])
+    return {"text": text if len(text) == 6 else ""}

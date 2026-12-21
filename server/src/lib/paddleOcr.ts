@@ -37,6 +37,23 @@ export async function extractTextViaPaddleOcr(filePath: string, mimeType?: strin
   }
 }
 
+/** 6-digit guess for the GST login CAPTCHA, or null when disabled/unsure. */
+export async function solveGstCaptcha(png: Buffer): Promise<string | null> {
+  const baseUrl = getEnv().PADDLE_OCR_URL?.replace(/\/$/, '');
+  if (!baseUrl) return null;
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'captcha.png');
+    const res = await fetch(`${baseUrl}/captcha/gst`, { method: 'POST', body: form, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const { text } = (await res.json()) as { text?: string };
+    return text && /^\d{6}$/.test(text) ? text : null;
+  } catch (err) {
+    logger.warn('GST captcha OCR unreachable', { error: (err as Error).message });
+    return null;
+  }
+}
+
 export async function isPaddleOcrReachable(): Promise<boolean> {
   const baseUrl = getEnv().PADDLE_OCR_URL?.replace(/\/$/, '');
   if (!baseUrl) return false;
