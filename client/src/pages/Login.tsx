@@ -49,6 +49,7 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [infoMsg, setInfoMsg] = useState('');
+  const [setupKey, setSetupKey] = useState<string>();
   const [preAuthToken, setPreAuthToken] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const { login, verifyTwoFactor, sessionError } = useAuth();
@@ -117,6 +118,7 @@ export default function Login() {
     try {
       const result = await login(address, secret, credential);
       if (result.kind === '2fa-required') {
+        setSetupKey(result.setupKey);
         setPreAuthToken(result.preAuthToken);
         setTotpCode('');
         return;
@@ -147,7 +149,7 @@ export default function Login() {
       setError(message);
       // Pre-auth session expired — back to password step
       if (message.toLowerCase().includes('expired')) {
-        setPreAuthToken(null);
+        setSetupKey(undefined); setPreAuthToken(null);
         setTotpCode('');
       }
     } finally {
@@ -243,6 +245,13 @@ export default function Login() {
 
           {preAuthToken ? (
             <form onSubmit={handleTwoFactorSubmit} className="space-y-5">
+              {setupKey && (
+                <div className="space-y-2 text-sm">
+                  <p>In your authenticator app, add a time-based account for AuditIQ using this setup key. Keep it private.</p>
+                  <code id="mfa-setup-key" className="block break-all select-all">{setupKey}</code>
+                  <p>Enter the six-digit code to finish setup within five minutes.</p>
+                </div>
+              )}
               <div className="relative">
                 <input
                   type="text"
@@ -270,7 +279,7 @@ export default function Login() {
               </button>
               <button
                 type="button"
-                onClick={() => { setPreAuthToken(null); setTotpCode(''); setError(''); }}
+                onClick={() => { setSetupKey(undefined); setPreAuthToken(null); setTotpCode(''); setError(''); }}
                 className="w-full text-sm font-medium text-foreground-muted hover:text-foreground transition-colors"
               >
                 Back to password sign-in

@@ -128,6 +128,23 @@ exit or missing daily archives. Run manually first and verify remote copies.
 0 2 * * * cd /opt/auditiq && bash scripts/backup.sh >> /var/log/auditiq-backup.log 2>&1
 ```
 
+### KVM 2 systemd installation
+
+Use the timer instead of cron under /opt/auditiq. Create /etc/auditiq with
+mode 0700. Store root-only rclone.conf and backup.env there with mode 0600.
+Set BACKUP_RECIPIENT, BACKUP_REMOTE, MYSQL_ROOT_PASSWORD and COMPOSE_PROJECT_NAME
+in backup.env to match the deployment. Keep the private age key off the VPS.
+
+```bash
+sudo install -m 644 ops/auditiq-backup.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start auditiq-backup.service
+sudo systemctl status auditiq-backup.service
+# Verify off-site recovery before replacing the old job
+sudo systemctl enable --now auditiq-backup.timer
+sudo systemctl list-timers auditiq-backup.timer
+```
+
 ### Monthly restore drill
 
 On the first business day each month the operations lead retrieves one
@@ -157,7 +174,7 @@ revoke sessions, tokens and shares, transfer ownership and rotate shared
 credentials. Verify existing sessions and new logins are denied. Escalate
 any remaining access immediately and record completion with a second reviewer.
 
-Require admins and partners to enroll under Settings → Security and verify
+Admins and partners enroll during sign-in. Verify
 a fresh login while a second enrolled administrator remains available.
 For device loss verify identity independently, obtain two approvals, revoke
 sessions and use an approved recovery process before re-enrollment. Escalate

@@ -223,9 +223,6 @@ export default function TwoFactorSettings() {
   const { user, refreshUser } = useAuth();
   const [setup, setSetup] = useState<SetupData | null>(null);
   const [code, setCode] = useState('');
-  const [disablePassword, setDisablePassword] = useState('');
-  const [disableCode, setDisableCode] = useState('');
-  const [showDisable, setShowDisable] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -260,24 +257,6 @@ export default function TwoFactorSettings() {
       await api.post('/auth/2fa/enable', { code });
       setSetup(null);
       setSuccess('Two-factor authentication is now enabled. You will be asked for a code at every sign-in.');
-      await refreshUser();
-    } catch (err) {
-      setError(extractError(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const disable = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      await api.post('/auth/2fa/disable', { password: disablePassword, code: disableCode });
-      setShowDisable(false);
-      setDisablePassword('');
-      setDisableCode('');
-      setSuccess('Two-factor authentication has been disabled.');
       await refreshUser();
     } catch (err) {
       setError(extractError(err));
@@ -391,48 +370,6 @@ export default function TwoFactorSettings() {
             </form>
           )}
 
-          {enabled && !showDisable && (
-            <Button variant="outline" onClick={() => { setShowDisable(true); setSuccess(''); setError(''); }}>
-              Disable two-factor authentication
-            </Button>
-          )}
-
-          {enabled && showDisable && (
-            <form onSubmit={disable} className="space-y-4 max-w-sm">
-              <p className="text-sm text-muted-foreground">
-                Confirm your password and a current authenticator code to disable 2FA.
-              </p>
-              <div className="space-y-2">
-                <Label htmlFor="disable-password">Password</Label>
-                <Input
-                  id="disable-password"
-                  type="password"
-                  value={disablePassword}
-                  onChange={(e) => setDisablePassword(e.target.value)}
-                  autoComplete="current-password"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="disable-code">Authenticator code</Label>
-                <Input
-                  id="disable-code"
-                  value={disableCode}
-                  onChange={(e) => setDisableCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-                  inputMode="numeric"
-                  placeholder="123456"
-                  className="max-w-[160px] text-center font-mono tracking-[0.3em]"
-                />
-              </div>
-              <div className="flex gap-2">
-                <Button type="submit" variant="destructive" disabled={loading || !disablePassword || disableCode.length !== 6}>
-                  {loading ? 'Disabling…' : 'Disable 2FA'}
-                </Button>
-                <Button type="button" variant="ghost" onClick={() => setShowDisable(false)}>
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          )}
         </CardContent>
       </Card>
     </div>

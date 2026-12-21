@@ -815,13 +815,15 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       res.status(403).json({ error: 'Contact your administrator to restore two-factor access.' });
       return;
     }
-    if (user.twoFactorEnabled && user.totpSecret) {
+    if (user.twoFactorEnabled || TWO_FA_ROLES.includes(user.role)) {
+      const setupKey = user.twoFactorEnabled ? undefined : generateTotpSecret();
+      const enrollment = setupKey ? encryptSecret(setupKey) : undefined;
       const preAuthToken = jwt.sign(
-        { id: user.id, scope: '2fa-pending', ...(google && { google, version: hashToken(user.passwordHash) }) },
+        { id: user.id, scope: '2fa-pending', google, version: hashToken(user.passwordHash), enrollment },
         getEnv().JWT_SECRET,
         { expiresIn: '5m' }
       );
-      res.json({ twoFactorRequired: true, preAuthToken });
+      res.set('Cache-Control', 'no-store').json({ twoFactorRequired: true, preAuthToken, setupKey });
       return;
     }
 
@@ -851,7 +853,7 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
   try {
     const { preAuthToken, code } = twoFaVerifySchema.parse(req.body);
 
-    let payload: { id: string; scope?: string; google?: { email: string; subject: string }; version?: string };
+    let payload: { id: string; scope?: string; google?: { email: string; subject: string }; version?: string; enrollment?: string };
     try {
       payload = jwt.verify(preAuthToken, getEnv().JWT_SECRET) as { id: string; scope?: string };
     } catch {
@@ -870,7 +872,9 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
         firm: { select: { id: true, name: true } },
       },
     });
-    if (!user || !user.isActive || !user.totpSecret) {
+    if (!user || !user.isActive || payload.version !== hashToken(user.passwordHash) ||
+        (payload.google && user.googleSubject !== payload.google.subject) ||
+        (payload.enrollment ? user.twoFactorEnabled || !TWO_FA_ROLES.includes(user.role) : !user.twoFactorEnabled || !user.totpSecret)) {
       res.status(401).json({ error: 'Invalid sign-in session' });
       return;
     }
@@ -880,7 +884,7 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    const secret = decryptSecret(user.totpSecret);
+    const secret = decryptSecret(payload.enrollment ?? user.totpSecret!);
     if (!verifyTotp(secret, code)) {
       const update = failedAttemptUpdate(user.failedLoginCount);
       await prisma.user.update({ where: { id: user.id }, data: update });
@@ -888,9 +892,16 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    if (payload.google && (payload.version !== hashToken(user.passwordHash) || user.googleSubject !== payload.google.subject)) {
-      res.status(401).json({ error: 'Sign in again after the password change.' });
-      return;
+    if (payload.enrollment) {
+      const enrolled = await prisma.user.updateMany({
+        where: { id: user.id, role: user.role, isActive: true, passwordHash: user.passwordHash, twoFactorEnabled: false },
+        data: { totpSecret: payload.enrollment, twoFactorEnabled: true },
+      });
+      if (!enrolled.count) {
+        res.status(409).json({ error: 'Account changed. Sign in again.' });
+        return;
+      }
+      user.twoFactorEnabled = true;
     }
     await issueSession(req, res, user);
   } catch (err) {
@@ -968,39 +979,8 @@ router.post('/2fa/enable', authenticate, async (req: AuthRequest, res: Response)
   }
 });
 
-// POST /api/auth/2fa/disable — requires current password + valid code
-router.post('/2fa/disable', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const password = String(req.body?.password || '');
-    const code = String(req.body?.code || '');
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.id },
-      select: { id: true, passwordHash: true, totpSecret: true, twoFactorEnabled: true },
-    });
-    if (!user?.twoFactorEnabled || !user.totpSecret) {
-      res.status(400).json({ error: 'Two-factor authentication is not enabled' });
-      return;
-    }
-
-    const passwordOk = await bcrypt.compare(password, user.passwordHash);
-    const codeOk = verifyTotp(decryptSecret(user.totpSecret), code);
-    if (!passwordOk || !codeOk) {
-      res.status(401).json({ error: 'Password and a valid authenticator code are required to disable 2FA' });
-      return;
-    }
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { twoFactorEnabled: false, totpSecret: null },
-    });
-    await prisma.auditLog.create({
-      data: { action: '2FA_DISABLED', entity: 'User', entityId: user.id, userId: user.id, ipAddress: clientIp(req) },
-    });
-    res.json({ message: 'Two-factor authentication disabled' });
-  } catch (err) {
-    logger.error('2FA disable error', { error: (err as Error).message });
-    res.status(500).json({ error: 'Failed to disable two-factor authentication' });
-  }
+router.post('/2fa/disable', authenticate, (req: AuthRequest, res: Response) => {
+  res.status(403).json({ error: 'Two-factor authentication cannot be disabled here.' });
 });
 
 // POST /api/auth/logout
@@ -1158,7 +1138,7 @@ router.post('/refresh', async (req: Request, res: Response): Promise<void> => {
       user = await prisma.user.findFirst({ where: { refreshToken } });
     }
 
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || (TWO_FA_ROLES.includes(user.role) && !user.twoFactorEnabled)) {
       res.status(401).json({ error: 'Invalid refresh token' });
       return;
     }

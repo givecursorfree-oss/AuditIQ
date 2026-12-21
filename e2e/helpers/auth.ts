@@ -1,3 +1,15 @@
+import { createHmac } from 'node:crypto';
+import { base32Decode } from '../../server/src/lib/totp';
+
+const testKeys = new Map<string, string>();
+
+function currentCode(secret: string) {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const hash = createHmac('sha1', base32Decode(secret)).update(counter).digest();
+  return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
+
 import type { Page } from '@playwright/test';
 import { dismissOverlays } from './audit';
 
@@ -31,6 +43,15 @@ export async function login(page: Page, email: string) {
   const rejectCookies = page.getByRole('button', { name: 'Reject all', exact: true });
   if (await rejectCookies.isVisible()) await rejectCookies.click();
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  if (email === USERS.admin.email || email === USERS.partner.email) {
+    await page.locator('#login-totp').waitFor();
+    const key = page.locator('#mfa-setup-key');
+    if (await key.isVisible()) testKeys.set(email, await key.innerText());
+    const secret = testKeys.get(email) ?? (email === USERS.admin.email ? process.env.E2E_ADMIN_TOTP : process.env.E2E_PARTNER_TOTP);
+    if (!secret) throw new Error('Use a fresh disposable database or supply the test account TOTP key.');
+    await page.locator('#login-totp').fill(currentCode(secret));
+    await page.getByRole('button', { name: 'Verify and sign in' }).click();
+  }
   await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30_000 });
   await page.waitForLoadState('domcontentloaded');
   await dismissOverlays(page);

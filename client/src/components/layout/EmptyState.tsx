@@ -115,7 +115,7 @@ export function EmptyState({
           decoding="async"
           // Eager: lazy images inside tables / overflow panels often never paint
           loading="eager"
-          fetchPriority={illustrationSize === 'md' ? 'high' : 'auto'}
+          {...(illustrationSize === 'md' ? { fetchpriority: 'high' } : {})}
         />
       )}
       <p className="text-sm font-medium text-foreground">{title}</p>

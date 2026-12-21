@@ -68,9 +68,17 @@ it('deactivates an employee in the same firm and clears the refresh session', as
   expect(prisma.auditLog.create).toHaveBeenCalledOnce();
 });
 
+it('rejects an existing admin session without MFA enrollment', async () => {
+  prisma.user.findUnique.mockResolvedValueOnce({
+    id: 'admin', role: 'Admin', isActive: true, twoFactorEnabled: false, firmId: 'firm',
+  });
+  expect((await update('admin', 'employee', { isActive: true })).status).toBe(401);
+  expect(prisma.user.update).not.toHaveBeenCalled();
+});
+
 it('lets an admin reactivate a same-firm employee without issuing a session', async () => {
   prisma.user.findUnique.mockResolvedValueOnce({
-    id: 'admin', role: 'Admin', isActive: true, mustChangePassword: false, firmId: 'firm',
+    id: 'admin', role: 'Admin', isActive: true, twoFactorEnabled: true, mustChangePassword: false, firmId: 'firm',
   }).mockResolvedValueOnce({ id: 'employee', role: 'Staff', isActive: false, firmId: 'firm' });
   prisma.user.update.mockResolvedValueOnce({ id: 'employee', isActive: true });
 

@@ -1,0 +1,17 @@
+[Unit]
+Description=AuditIQ encrypted off-site backup
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/auditiq
+Environment=COMPOSE_FILE=docker-compose.kvm2.yml
+Environment=COMPOSE_ENV_FILES=.env.kvm2
+Environment=RCLONE_CONFIG=/etc/auditiq/rclone.conf
+Environment=BACKUP_DIR=/var/backups/auditiq
+EnvironmentFile=/etc/auditiq/backup.env
+UMask=0077
+ExecStart=/usr/bin/bash scripts/backup.sh
+TimeoutStartSec=4h

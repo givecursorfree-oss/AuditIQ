@@ -6,7 +6,7 @@ import { formatApiError, isApiNetworkFailure } from '@/lib/apiErrors';
 
 export type LoginResult =
   | { kind: 'success'; user: User }
-  | { kind: '2fa-required'; preAuthToken: string };
+  | { kind: '2fa-required'; preAuthToken: string; setupKey?: string };
 
 interface AuthContextType {
   user: User | null;
@@ -90,7 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data } = await api.post('/auth/login', { email, password, googleCredential });
 
     if (data.twoFactorRequired && data.preAuthToken) {
-      return { kind: '2fa-required', preAuthToken: data.preAuthToken };
+      return { kind: '2fa-required', preAuthToken: data.preAuthToken, setupKey: data.setupKey };
     }
 
     // Attendance is marked from Login page GPS / Attendance page — not here.
