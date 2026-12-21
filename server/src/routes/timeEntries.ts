@@ -1,10 +1,11 @@
+import type { Prisma } from '@prisma/client';
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../index.js';
 import { authenticate, AuthRequest } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
 import { listLookupValues, LOOKUP_ACTIVITY, LOOKUP_CLIENT } from '../lib/hrLookups.js';
-import { getAttendanceDateKey, isEntryDateAllowed } from '../lib/attendanceDates.js';
+import { catchUpMonth, getAttendanceDayRange, getAttendanceDateKey, isEntryDateAllowed } from '../lib/attendanceDates.js';
 import { notifyCompOffFromTimeEntry } from '../lib/compOffMail.js';
 
 const router = Router();
@@ -20,9 +21,9 @@ function timesheetDayKeyFromRaw(raw: string): { key: string; dayKey: Date } {
 }
 
 /** Manual grid entries lock the day as Submitted — no later edit/delete. */
-async function markDaySubmitted(userId: string, dateRaw: string): Promise<void> {
+async function markDaySubmitted(tx: Prisma.TransactionClient, userId: string, dateRaw: string): Promise<void> {
   const { dayKey } = timesheetDayKeyFromRaw(dateRaw);
-  await prisma.timesheetDay.upsert({
+  await tx.timesheetDay.upsert({
     where: { userId_date: { userId, date: dayKey } },
     create: {
       userId,
@@ -100,6 +101,37 @@ async function firmClientNames(firmId: string): Promise<string[]> {
 }
 
 // GET /api/time-entries?engagementId=xxx&userId=xxx|all
+router.get('/month', async (req: AuthRequest, res: Response): Promise<void> => {
+  const firmId = requireFirmId(req, res);
+  if (!firmId) return;
+  const month = String(req.query.month);
+  if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)) {
+    res.status(400).json({ error: 'Invalid month' });
+    return;
+  }
+  const [year, number] = month.split('-').map(Number);
+  const start = new Date(Date.UTC(year, number - 1, 1));
+  const end = new Date(Date.UTC(year, number, 1));
+  const userId = req.user!.id;
+  try {
+    const [entries, days] = await Promise.all([
+      prisma.timeEntry.findMany({
+        where: { userId, user: { firmId }, date: {
+          gte: getAttendanceDayRange(start).start, lt: getAttendanceDayRange(end).start,
+        } },
+        orderBy: { date: 'desc' }, include: entryInclude,
+      }),
+      prisma.timesheetDay.findMany({
+        where: { userId, date: { gte: start, lt: end } },
+        select: { date: true, status: true },
+      }),
+    ]);
+    res.json({ entries, days, catchUpMonth: catchUpMonth() });
+  } catch {
+    res.status(500).json({ error: 'Could not load monthly time entries' });
+  }
+});
+
 router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const firmId = requireFirmId(req, res);
@@ -272,7 +304,16 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
     const firmId = requireFirmId(req, res);
     if (!firmId) return;
     const data = timeEntrySchema.parse(req.body);
-    if (!isEntryDateAllowed(data.date)) {
+    const now = new Date();
+    const catchUp = !isEntryDateAllowed(data.date, now);
+    const instant = new Date(data.date);
+    if (!Number.isFinite(instant.getTime()) ||
+        (/^\d{4}-\d{2}-\d{2}$/.test(data.date) && getAttendanceDateKey(instant) !== data.date)) {
+      res.status(400).json({ error: 'Invalid time entry date' });
+      return;
+    }
+    if (catchUp && (
+        getAttendanceDateKey(instant).slice(0, 7) !== catchUpMonth(now))) {
       res.status(400).json({ error: 'Time can be entered for today and yesterday only' });
       return;
     }
@@ -310,24 +351,50 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
       }
     }
 
-    const entry = await prisma.timeEntry.create({
-      data: {
-        date: new Date(data.date),
-        hours: data.hours,
-        workType: data.workType,
-        description: data.description,
-        notes: data.notes,
-        isBillable: data.isBillable ?? data.workType !== 'Internal',
-        engagementId: data.engagementId,
-        clientName: canonical,
-        supervisorId: supervisor.id,
-        compOff: data.compOff ?? false,
-        userId: req.user!.id,
-        source: 'manual',
-      },
-      include: entryInclude,
+    const entry = await prisma.$transaction(async (tx) => {
+      if (catchUp) {
+        const { start, end } = getAttendanceDayRange(instant);
+        const userId = req.user!.id;
+        const date = timesheetDayKeyFromRaw(data.date).dayKey;
+        const existing = await tx.timeEntry.findFirst({
+          where: { userId, date: { gte: start, lte: end } }, select: { id: true },
+        });
+        if (existing) return null;
+        const day = await tx.timesheetDay.findUnique({ where: { userId_date: { userId, date } } });
+        const submitted = { status: 'Submitted', submittedAt: new Date() };
+        if (day) {
+          const changed = await tx.timesheetDay.updateMany({
+            where: { userId, date, status: 'Draft' }, data: submitted,
+          });
+          if (!changed.count) return null;
+        } else {
+          await tx.timesheetDay.create({ data: { userId, date, ...submitted } });
+        }
+      }
+      const created = await tx.timeEntry.create({
+        data: {
+          date: new Date(data.date),
+          hours: data.hours,
+          workType: data.workType,
+          description: data.description,
+          notes: data.notes,
+          isBillable: data.isBillable ?? data.workType !== 'Internal',
+          engagementId: data.engagementId,
+          clientName: canonical,
+          supervisorId: supervisor.id,
+          compOff: data.compOff ?? false,
+          userId: req.user!.id,
+          source: 'manual',
+        },
+        include: entryInclude,
+      });
+      if (!catchUp) await markDaySubmitted(tx, req.user!.id, data.date);
+      return created;
     });
-    await markDaySubmitted(req.user!.id, data.date);
+    if (!entry) {
+      res.status(409).json({ error: 'Only empty, unsubmitted days can be filled.' });
+      return;
+    }
     if (data.compOff) {
       await notifyCompOffFromTimeEntry({
         userId: req.user!.id,

@@ -134,3 +134,11 @@ export function isEntryDateAllowed(raw: string, now = new Date()): boolean {
   const { min, max } = entryDateWindow(now);
   return key >= min && key <= max;
 }
+
+/** Opt in to one three-day manual catch-up period per configured start date. */
+export function catchUpMonth(now = new Date(), start = process.env.TIMESHEET_CATCHUP_START) {
+  if (!start || !/^\d{4}-(0[1-9]|1[0-2])-0[1-5]$/.test(start)) return null;
+  const today = getAttendanceDateKey(now);
+  if (today < start || today >= shiftDateKey(start, 3)) return null;
+  return shiftDateKey(start.slice(0, 7) + '-01', -1).slice(0, 7);
+}

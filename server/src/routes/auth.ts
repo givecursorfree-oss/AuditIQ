@@ -407,10 +407,28 @@ const forgotPasswordSchema = z.object({
   email: z.string().email(),
 });
 
-// POST /api/auth/forgot-password — always returns success (no account enumeration)
+// Check delivery before account lookup or replacement of an earlier reset link.
+let mailCheck: Promise<boolean> | undefined;
+function resetMailReady() {
+  if (!mailCheck) {
+    mailCheck = import('../lib/emailService.js')
+      .then(async ({ verifySmtp }) => !!getEnv().SMTP_HOST && await verifySmtp() === 'ok')
+      .catch((err) => {
+        logger.error('Reset mail unavailable', { code: err.code, responseCode: err.responseCode });
+        return false;
+      });
+    setTimeout(() => { mailCheck = undefined; }, 30_000).unref();
+  }
+  return mailCheck;
+}
+
 router.post('/forgot-password', async (req: Request, res: Response): Promise<void> => {
   try {
     const { email } = forgotPasswordSchema.parse(req.body);
+    if (!(await resetMailReady())) {
+      res.status(503).json({ error: 'Password reset email is temporarily unavailable. Please contact your firm administrator.' });
+      return;
+    }
     const user = await prisma.user.findUnique({
       where: { email: normalizeEmail(email) },
       include: { firm: { select: { name: true } } },

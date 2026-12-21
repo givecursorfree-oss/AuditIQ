@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  catchUpMonth,
   attendanceDayFilter,
   attendanceDayFilterDaysAgo,
   entryDateWindow,
@@ -101,4 +102,13 @@ describe('overnight End day / Out Time', () => {
     };
     expect(pickResumableAttendanceSession(null, yesterdayNormalClose, now)).toBeNull();
   });
+});
+
+it('opens only the preceding month for three IST days across New Year', () => {
+  const start = '2027-01-04';
+  expect(catchUpMonth(new Date('2027-01-03T18:29:59Z'), start)).toBeNull();
+  expect(catchUpMonth(new Date('2027-01-03T18:30:00Z'), start)).toBe('2026-12');
+  expect(catchUpMonth(new Date('2027-01-06T18:29:59Z'), start)).toBe('2026-12');
+  expect(catchUpMonth(new Date('2027-01-06T18:30:00Z'), start)).toBeNull();
+  expect(catchUpMonth(new Date('2027-01-05'), '')).toBeNull();
 });

@@ -71,6 +71,7 @@ services:
     env_file:
       - smtp.env
     environment:
+      TIMESHEET_CATCHUP_START: ${TIMESHEET_CATCHUP_START:-}
       DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD}@db:3306/auditiq
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
       NODE_ENV: production

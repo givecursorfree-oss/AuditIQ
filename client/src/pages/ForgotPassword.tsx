@@ -18,8 +18,11 @@ export default function ForgotPassword() {
       const res = await api.post('/auth/forgot-password', { email: email.trim().toLowerCase() });
       setPreviewUrl(typeof res.data?.previewUrl === 'string' ? res.data.previewUrl : '');
       setSent(true);
-    } catch {
-      setError('Unable to process your request. Please try again or contact your firm administrator.');
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } }).response?.status;
+      setError(status === 503
+        ? 'Password reset email is temporarily unavailable. Please contact your firm administrator.'
+        : 'Unable to process your request. Please try again or contact your firm administrator.');
     } finally {
       setLoading(false);
     }

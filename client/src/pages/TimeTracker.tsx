@@ -164,6 +164,39 @@ export default function TimeTracker() {
     }
   }
 
+  const today = istDateKey(new Date(nowMs));
+  const [month, setMonth] = useState(today.slice(0, 7));
+  type MonthData = {
+    entries: TimeEntry[];
+    days: { date: string; status: string }[];
+    catchUpMonth: string | null;
+  };
+  const [monthly, setMonthly] = useState<MonthData | null>(null);
+  const [monthError, setMonthError] = useState(false);
+  useEffect(() => {
+    if (tab !== 'manual' || !user?.id) return;
+    let active = true;
+    setMonthly(null);
+    setMonthError(false);
+    void api.get<MonthData>('/time-entries/month', { params: { month } })
+      .then(r => { if (active) setMonthly(r.data); })
+      .catch(() => { if (active) setMonthError(true); });
+    return () => { active = false; };
+  }, [tab, month, user?.id, entries, today]);
+
+  const totals = new Map<string, number>();
+  for (const entry of monthly?.entries ?? []) {
+    const key = istDateKey(new Date(entry.date));
+    totals.set(key, (totals.get(key) ?? 0) + Number(entry.hours));
+  }
+  const statuses = new Map(monthly?.days.map(day => [day.date.slice(0, 10), day.status]));
+  const [year, monthNumber] = month.split('-').map(Number);
+  const dates = Array.from({ length: new Date(Date.UTC(year, monthNumber, 0)).getUTCDate() },
+    (_, index) => month + '-' + String(index + 1).padStart(2, '0'));
+  const canFill = (key: string) => isEntryDateAllowed(key) ||
+    (monthly?.catchUpMonth === month && dates.includes(key) && !totals.has(key) &&
+      (statuses.get(key) ?? 'Draft') === 'Draft');
+
   async function loadEntries() {
     try {
       const from = new Date();
@@ -431,7 +464,7 @@ export default function TimeTracker() {
       await appAlert({ title: 'Hours required', message: 'Select the number of hours.' });
       return;
     }
-    if (!isEntryDateAllowed(manualForm.date)) {
+    if (!canFill(manualForm.date)) {
       await appAlert({ title: 'Date not allowed', message: 'Time can be entered for today and yesterday only.' });
       return;
     }
@@ -447,7 +480,8 @@ export default function TimeTracker() {
         supervisorId: manualForm.supervisorId,
         ...(manualForm.engagementId ? { engagementId: manualForm.engagementId } : {}),
       });
-      setManualForm({ ...manualForm, description: '' });
+      setManualForm({ ...manualForm, date: istDateKey(), description: '' });
+      setDayAttestationStatus('Submitted');
       await loadEntries();
       await appAlert({
         title: 'Submitted',
@@ -652,6 +686,35 @@ export default function TimeTracker() {
 
       {tab === 'manual' && (
         <div className="card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="font-semibold">Monthly time
+              <input className="input-field mt-1" type="month" value={month} max={today.slice(0, 7)}
+                onChange={e => {
+                  const next = e.target.value;
+                  if (/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(next) && next <= today.slice(0, 7)) {
+                    setMonth(next);
+                    setManualForm(f => ({ ...f, date: today }));
+                  }
+                }} />
+            </label>
+            {monthly && <span>{Array.from(totals.values()).reduce((a, b) => a + b, 0).toFixed(2)} h logged</span>}
+          </div>
+          {monthError ? <p role="alert">Could not load monthly time entries.</p> : !monthly ?
+            <p>Loading month…</p> : (
+            <div className="grid grid-cols-7 gap-1 text-center text-xs">
+              {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d => <strong key={d}>{d}</strong>)}
+              {dates.map((key, i) => (
+                <button type="button" key={key} disabled={!canFill(key)}
+                  style={i === 0 ? { gridColumnStart: (new Date(key).getUTCDay() + 6) % 7 + 1 } : undefined}
+                  className={`min-w-0 rounded border py-2 enabled:hover:border-primary ${manualForm.date === key ? 'border-primary bg-primary/10' : 'border-border'}`}
+                  onClick={() => setManualForm(f => ({ ...f, date: key }))}>
+                  <strong>{i + 1}</strong>
+                  <span className="block break-words">{totals.has(key) ? totals.get(key)!.toFixed(2) + ' h' : key <= today ? 'No entry' : '—'}</span>
+                  <span className="block break-words">{statuses.get(key)}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <h3 className="font-semibold text-foreground flex items-center gap-2"><Plus size={18} /> Add time entry</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label className="block">
@@ -660,12 +723,12 @@ export default function TimeTracker() {
                 type="date"
                 aria-label="Date"
                 className="input-field mt-1"
-                min={entryDateWindow().min}
+                min={monthly?.catchUpMonth === month ? dates[0] : entryDateWindow().min}
                 max={entryDateWindow().max}
                 value={manualForm.date}
                 onChange={(e) => {
                   const next = e.target.value;
-                  if (next && !isEntryDateAllowed(next)) return;
+                  if (!canFill(next)) return;
                   setManualForm({ ...manualForm, date: next });
                 }}
               />
@@ -745,7 +808,7 @@ export default function TimeTracker() {
           </div>
           <input className="input-field" aria-label="Notes or description" placeholder="Notes / description" value={manualForm.description} onChange={e => setManualForm({ ...manualForm, description: e.target.value })} />
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={() => void submitManual()}>Add entry</Button>
+            <Button type="button" size="sm" disabled={!canFill(manualForm.date)} onClick={() => void submitManual()}>{isEntryDateAllowed(manualForm.date) ? 'Add entry' : 'Submit missing day'}</Button>
             {isEntryDateAllowed(manualForm.date) &&
             !['Submitted', 'Approved'].includes(dayAttestationStatus) ? (
               <Button
@@ -761,22 +824,22 @@ export default function TimeTracker() {
           </div>
 
           <div className="mt-6">
-            <h4 className="font-semibold text-foreground mb-2">Recent entries</h4>
+            <h4 className="font-semibold text-foreground mb-2">Entries for {month}</h4>
             <table className="w-full text-sm">
               <thead><tr className="table-header text-left">
                 <th className="px-4 py-3">Date</th><th className="px-4 py-3">Client</th><th className="px-4 py-3">Engagement</th><th className="px-4 py-3">Work Type</th><th className="px-4 py-3">Manager / Partner</th><th className="px-4 py-3">Hours</th><th className="px-4 py-3">Billable</th><th className="px-4 py-3">Status</th>
               </tr></thead>
               <tbody>
-                {entries.map(e => (
+                {monthly?.entries.map(e => (
                   <tr key={e.id} className="border-b border-border last:border-0">
-                    <td className="px-4 py-2.5">{new Date(e.date).toLocaleDateString('en-IN')}</td>
+                    <td className="px-4 py-2.5">{new Date(e.date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</td>
                     <td className="px-4 py-2.5">{entryClientName(e)}</td>
                     <td className="px-4 py-2.5 truncate max-w-xs">{e.engagement?.title ?? '—'}</td>
                     <td className="px-4 py-2.5">{e.workType || '—'}</td>
                     <td className="px-4 py-2.5">{entryManagerName(e)}</td>
                     <td className="px-4 py-2.5">{Number(e.hours).toFixed(2)}</td>
                     <td className="px-4 py-2.5">{e.isBillable ? '✓' : '—'}</td>
-                    <td className="px-4 py-2.5">{e.source === 'manual' ? 'Submitted' : '—'}</td>
+                    <td className="px-4 py-2.5">{statuses.get(istDateKey(new Date(e.date))) ?? 'Draft'}</td>
                   </tr>
                 ))}
               </tbody>
