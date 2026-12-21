@@ -64,7 +64,14 @@ model RolePermission {
   @@index([permissionId])
 }
 
+model MfaRecovery {
+  userId String @id
+  codeHash String @db.Char(64)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
 model User {
+  mfaRecovery MfaRecovery?
   id               String   @id @default(uuid())
   email            String   @unique
   googleSubject    String?  @unique

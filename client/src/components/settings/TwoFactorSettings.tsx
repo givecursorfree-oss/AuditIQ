@@ -228,7 +228,23 @@ export default function TwoFactorSettings() {
   const [success, setSuccess] = useState('');
   const [copied, setCopied] = useState(false);
 
+  const [recoveryCode, setRecoveryCode] = useState('');
   const enabled = Boolean(user?.twoFactorEnabled);
+
+  async function generateRecoveryCode(event: React.FormEvent) {
+    event.preventDefault();
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await api.post('/auth/2fa/recovery-code', { code });
+      setRecoveryCode(data.recoveryCode);
+      setCode('');
+    } catch (err) {
+      setError(extractError(err));
+    } finally {
+      setLoading(false);
+    }
+  }
   const eligible = ['Partner', 'Admin'].includes(user?.role ?? '');
 
   const extractError = (err: unknown) =>
@@ -294,6 +310,22 @@ export default function TwoFactorSettings() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {eligible && enabled && (
+            recoveryCode ? (
+              <div className="space-y-3">
+                <p>Save this one-time recovery code offline. It replaces your previous code.</p>
+                <code className="block break-all select-all">{recoveryCode}</code>
+                <Button onClick={() => setRecoveryCode('')}>I saved my code</Button>
+              </div>
+            ) : (
+              <form onSubmit={generateRecoveryCode} className="space-y-3">
+                <label htmlFor="recovery-totp">Current authenticator code</label>
+                <Input id="recovery-totp" inputMode="numeric" required autoComplete="one-time-code"
+                  value={code} onChange={e => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))} />
+                <Button type="submit" disabled={loading || code.length !== 6}>Generate replacement recovery code</Button>
+              </form>
+            )
+          )}
           {!eligible && (
             <p className="text-sm text-muted-foreground">
               Two-factor authentication is currently available for Partner and Admin roles.

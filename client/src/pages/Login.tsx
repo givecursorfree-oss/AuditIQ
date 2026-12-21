@@ -1,3 +1,4 @@
+import api from '../services/api';
 import { GoogleButton } from '@/components/GoogleButton';
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
@@ -49,6 +50,7 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [infoMsg, setInfoMsg] = useState('');
+  const [recovering, setRecovering] = useState(false);
   const [setupKey, setSetupKey] = useState<string>();
   const [preAuthToken, setPreAuthToken] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
@@ -142,6 +144,14 @@ export default function Login() {
     setError('');
     setLoading(true);
     try {
+      if (recovering) {
+        const { data } = await api.post('/auth/2fa/verify', { preAuthToken, code: totpCode });
+        setPreAuthToken(data.preAuthToken);
+        setSetupKey(data.setupKey);
+        setTotpCode('');
+        setRecovering(false);
+        return;
+      }
       const loggedInUser = await verifyTwoFactor(preAuthToken, totpCode);
       await finishLogin(loggedInUser);
     } catch (err: unknown) {
@@ -149,7 +159,7 @@ export default function Login() {
       setError(message);
       // Pre-auth session expired — back to password step
       if (message.toLowerCase().includes('expired')) {
-        setSetupKey(undefined); setPreAuthToken(null);
+        setRecovering(false); setSetupKey(undefined); setPreAuthToken(null);
         setTotpCode('');
       }
     } finally {
@@ -257,29 +267,35 @@ export default function Login() {
                   type="text"
                   id="login-totp"
                   value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                  onChange={(e) => setTotpCode(recovering ? e.target.value.trim().slice(0, 32) : e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
                   placeholder=" "
                   required
                   autoFocus
-                  inputMode="numeric"
+                  inputMode={recovering ? "text" : "numeric"}
                   autoComplete="one-time-code"
-                  className="input-floating text-center text-2xl tracking-[0.5em] font-mono"
+                  className={recovering ? "input-floating font-mono" : "input-floating text-center text-2xl tracking-[0.5em] font-mono"}
                 />
                 <label htmlFor="login-totp" className="input-floating-label">
-                  Authentication code
+                  {recovering ? 'Recovery code' : 'Authentication code'}
                 </label>
               </div>
               <button
                 type="submit"
-                disabled={loading || totpCode.length !== 6}
+                disabled={loading || totpCode.length !== (recovering ? 32 : 6)}
                 className="btn-primary w-full py-3.5 flex items-center justify-center gap-2 disabled:opacity-70 disabled:pointer-events-none mt-2"
               >
-                {loading ? 'Verifying…' : 'Verify and sign in'}
+                {loading ? 'Verifying…' : recovering ? 'Pair replacement device' : 'Verify and sign in'}
                 {!loading && <ShieldCheck size={18} />}
               </button>
+              {!setupKey && (
+                <button type="button" disabled={loading} className="w-full text-sm font-medium"
+                  onClick={() => { setRecovering(!recovering); setTotpCode(''); setError(''); }}>
+                  {recovering ? 'Use authenticator instead' : 'Use a recovery code'}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => { setSetupKey(undefined); setPreAuthToken(null); setTotpCode(''); setError(''); }}
+                onClick={() => { setRecovering(false); setSetupKey(undefined); setPreAuthToken(null); setTotpCode(''); setError(''); }}
                 className="w-full text-sm font-medium text-foreground-muted hover:text-foreground transition-colors"
               >
                 Back to password sign-in

@@ -316,7 +316,7 @@ export default function NoticesDashboard() {
           </label>
         </div>
         {clientId && (
-          <p className="mt-3 text-sm text-muted-foreground">
+          <p role="status" className="mt-3 text-sm text-muted-foreground">
             Last portal check:{' '}
             {lastPortalCheckAt
               ? new Date(lastPortalCheckAt).toLocaleString('en-IN')

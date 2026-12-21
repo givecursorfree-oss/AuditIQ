@@ -3,7 +3,7 @@ import { base32Decode } from '../../server/src/lib/totp';
 
 const testKeys = new Map<string, string>();
 
-function currentCode(secret: string) {
+export function currentCode(secret: string) {
   const counter = Buffer.alloc(8);
   counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
   const hash = createHmac('sha1', base32Decode(secret)).update(counter).digest();

@@ -843,17 +843,39 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
+// A new recovery code replaces the previous one. Never store its plaintext.
+router.post('/2fa/recovery-code', authenticate, async (req: AuthRequest, res: Response, next) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
+    if (!user?.isActive || !TWO_FA_ROLES.includes(user.role) || !user.twoFactorEnabled ||
+        !user.totpSecret || !verifyTotp(decryptSecret(user.totpSecret), String(req.body?.code ?? ''))) {
+      res.status(403).json({ error: 'Enter your current authenticator code.' });
+      return;
+    }
+    const recoveryCode = crypto.randomBytes(16).toString('hex');
+    const codeHash = hashToken(user.totpSecret + recoveryCode);
+    await prisma.mfaRecovery.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, codeHash },
+      update: { codeHash },
+    });
+    res.set('Cache-Control', 'no-store').json({ recoveryCode });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // POST /api/auth/2fa/verify — completes a 2FA-gated login
 const twoFaVerifySchema = z.object({
   preAuthToken: z.string().min(10),
-  code: z.string().min(6).max(8),
+  code: z.string().regex(/^(?:[0-9]{6}|[a-f0-9]{32})$/i),
 });
 
 router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> => {
   try {
     const { preAuthToken, code } = twoFaVerifySchema.parse(req.body);
 
-    let payload: { id: string; scope?: string; google?: { email: string; subject: string }; version?: string; enrollment?: string };
+    let payload: { id: string; scope?: string; google?: { email: string; subject: string }; version?: string; enrollment?: string; recoveryHash?: string };
     try {
       payload = jwt.verify(preAuthToken, getEnv().JWT_SECRET) as { id: string; scope?: string };
     } catch {
@@ -874,7 +896,7 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
     });
     if (!user || !user.isActive || payload.version !== hashToken(user.passwordHash) ||
         (payload.google && user.googleSubject !== payload.google.subject) ||
-        (payload.enrollment ? user.twoFactorEnabled || !TWO_FA_ROLES.includes(user.role) : !user.twoFactorEnabled || !user.totpSecret)) {
+        (payload.enrollment && !payload.recoveryHash ? user.twoFactorEnabled || !TWO_FA_ROLES.includes(user.role) : !user.twoFactorEnabled || !user.totpSecret)) {
       res.status(401).json({ error: 'Invalid sign-in session' });
       return;
     }
@@ -884,8 +906,19 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
+    if (code.length === 32 && !payload.enrollment && TWO_FA_ROLES.includes(user.role)) {
+      const recoveryHash = hashToken(user.totpSecret + code.toLowerCase());
+      const recovery = await prisma.mfaRecovery.findUnique({ where: { userId: user.id } });
+      if (recovery?.codeHash === recoveryHash) {
+        const setupKey = generateTotpSecret();
+        // Retain the original login deadline. Consume the code only on successful pairing.
+        const challenge = jwt.sign({ ...payload, enrollment: encryptSecret(setupKey), recoveryHash }, getEnv().JWT_SECRET);
+        res.set('Cache-Control', 'no-store').json({ setupKey, preAuthToken: challenge });
+        return;
+      }
+    }
     const secret = decryptSecret(payload.enrollment ?? user.totpSecret!);
-    if (!verifyTotp(secret, code)) {
+    if (code.length !== 6 || !verifyTotp(secret, code)) {
       const update = failedAttemptUpdate(user.failedLoginCount);
       await prisma.user.update({ where: { id: user.id }, data: update });
       res.status(401).json({ error: 'Invalid authentication code. Please try again.' });
@@ -893,11 +926,23 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
     }
 
     if (payload.enrollment) {
-      const enrolled = await prisma.user.updateMany({
-        where: { id: user.id, role: user.role, isActive: true, passwordHash: user.passwordHash, twoFactorEnabled: false },
-        data: { totpSecret: payload.enrollment, twoFactorEnabled: true },
+      const { enrollment, recoveryHash } = payload;
+      const enrolled = await prisma.$transaction(async tx => {
+        const result = await tx.user.updateMany({
+          where: {
+            id: user.id, role: { in: TWO_FA_ROLES }, isActive: true, passwordHash: user.passwordHash,
+            ...(recoveryHash
+              ? { twoFactorEnabled: true, totpSecret: user.totpSecret, mfaRecovery: { is: { codeHash: recoveryHash } } }
+              : { twoFactorEnabled: false }),
+          },
+          data: { totpSecret: enrollment, twoFactorEnabled: true, refreshToken: null, refreshTokenHash: null },
+        });
+        if (result.count && recoveryHash) {
+          await tx.mfaRecovery.delete({ where: { userId: user.id, codeHash: recoveryHash } });
+        }
+        return result.count;
       });
-      if (!enrolled.count) {
+      if (!enrolled) {
         res.status(409).json({ error: 'Account changed. Sign in again.' });
         return;
       }

@@ -176,10 +176,21 @@ any remaining access immediately and record completion with a second reviewer.
 
 Admins and partners enroll during sign-in. Verify
 a fresh login while a second enrolled administrator remains available.
-For device loss verify identity independently, obtain two approvals, revoke
-sessions and use an approved recovery process before re-enrollment. Escalate
-to the application owner if no recovery mechanism is available. Never share
-authenticator seeds or one-time codes.
+Deploy the MfaRecovery migration before starting the updated API. While the
+authenticator is available, open Settings → Security, enter a current code
+and generate a recovery code. Store it offline separately from the device.
+Generating another code cancels the previous one.
+
+After device loss, sign in normally, choose **Use a recovery code**, enter
+the saved code and pair a new authenticator. Confirm the new six-digit code
+before the five-minute sign-in window expires. The saved code is consumed
+on successful pairing. Generate a fresh recovery code immediately afterward.
+Existing access tokens can remain valid until expiry. Report lost devices
+to the administrator for session review.
+
+Without a saved code, escalate to the application owner for independent
+identity verification, two approvals and session revocation. There is no
+self-service override. Never share authenticator seeds or one-time codes.
 
 ## Tests
 

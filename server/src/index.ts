@@ -308,6 +308,7 @@ app.use(
     '/api/auth/forgot-password',
     '/api/auth/reset-password',
     '/api/auth/2fa/verify',
+    '/api/auth/2fa/recovery-code',
   ],
   authLimiter,
 );

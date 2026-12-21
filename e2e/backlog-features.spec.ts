@@ -16,7 +16,9 @@ test.describe('Backlog features — visible wiring', () => {
     await page.waitForLoadState('networkidle');
 
     await expect(page.getByRole('heading', { name: /engagements/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /portfolio view/i })).toBeVisible();
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Portfolio', exact: true }).click();
+    await expect(page).toHaveURL(/\/engagements\/portfolio/);
     expect(errors).toEqual([]);
   });
 
@@ -50,8 +52,9 @@ test.describe('Backlog features — visible wiring', () => {
     await page.goto('/notices');
     await page.waitForLoadState('networkidle');
 
-    await expect(page.getByRole('heading', { name: /notice dashboard/i })).toBeVisible();
-    await expect(page.getByRole('status')).toContainText(/portal sync/i);
+    await expect(page.getByRole('heading', { name: /GST notices/i })).toBeVisible();
+    await page.getByRole('combobox', { name: 'Client', exact: true }).selectOption({ index: 1 });
+    await expect(page.getByRole('status').filter({ hasText: 'Last portal check' })).toContainText(/Data: (Complete|Partial)/);
   });
 
   test('documents page loads', async ({ page }) => {
@@ -68,7 +71,7 @@ test.describe('Backlog features — visible wiring', () => {
     await page.getByRole('button', { name: /new engagement/i }).click();
     await expect(page.getByRole('heading', { name: /new engagement/i })).toBeVisible();
 
-    const serviceSelect = page.getByLabel(/service \(mkd catalog\)/i);
+    const serviceSelect = page.getByRole('combobox', { name: 'Service', exact: true });
     await expect(serviceSelect).toBeVisible();
     const options = await serviceSelect.locator('option').allTextContents();
     expect(options.some((o) => /gst monthly returns/i.test(o))).toBe(true);
