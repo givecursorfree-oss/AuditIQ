@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { GoogleLogo, ShieldCheck, Lightning, X } from '@phosphor-icons/react';
+import { ShieldCheck, Lightning, X } from '@phosphor-icons/react';
 import api from '@/services/api';
 import { GoogleButton } from './GoogleButton';
 
@@ -28,7 +28,9 @@ export function GoogleSettingsButton() {
   const linked = status?.linked;
   return <section aria-label="Google sign-in" className="mb-6 flex flex-col gap-4 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-5 dark:border-indigo-800 dark:bg-indigo-950/40 sm:flex-row sm:items-center">
     <div className="flex min-w-0 flex-1 items-center gap-4">
-      <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-white text-indigo-700 shadow-sm"><GoogleLogo weight="bold" size={26} /></span>
+      <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-white shadow-sm">
+        <img src="/google-g.png" alt="" width={28} height={28} />
+      </span>
       <div aria-live="polite" className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-base font-semibold">Google sign-in</h2>
