@@ -65,8 +65,8 @@ export default function EngagementPortalButtons({ clientId, engagementType }: Pr
       const msg = await openVaultPortalLogin(entry);
       setStatusMsg(msg);
     } catch (err: unknown) {
-      const ax = err as { response?: { data?: { error?: string } } };
-      setStatusMsg(ax.response?.data?.error || 'Could not open portal.');
+      const ax = err as { response?: { data?: { error?: string } }; message?: string };
+      setStatusMsg(ax.response?.data?.error || ax.message || 'Could not open portal.');
     } finally {
       setOpeningId(null);
     }

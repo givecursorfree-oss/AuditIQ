@@ -79,15 +79,12 @@ export async function openVaultPortalLogin(entry: VaultPortalEntry): Promise<str
     vaultEntryId: entry.id,
   });
   const data = r.data;
-  if (data.status === 'logged_in' && data.dashboardUrl) {
-    window.open(data.dashboardUrl, '_blank', 'noopener,noreferrer');
+  if (data.status === 'logged_in') {
+    if (data.dashboardUrl) window.open(data.dashboardUrl, '_blank', 'noopener,noreferrer');
     return data.message || `${entry.portalName} opened.`;
   }
   if (data.status === 'captcha_required' || data.status === 'mfa_required') {
     return data.message || 'Complete captcha or OTP in the browser window.';
   }
-  if (data.status === 'playwright_missing') {
-    return data.message || 'Portal automation is not configured on this server.';
-  }
-  return data.message || `Login status: ${data.status}`;
+  throw new Error(data.message || `Login status: ${data.status}`);
 }

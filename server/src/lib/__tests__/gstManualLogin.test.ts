@@ -3,6 +3,7 @@ import { runWithPortalSession } from '../portalAutomation.js';
 
 const launch = vi.hoisted(() => vi.fn());
 vi.mock('playwright', () => ({ chromium: { launch } }));
+vi.mock('../paddleOcr.js', () => ({ isPaddleOcrReachable: async () => false, solveGstCaptcha: async () => null }));
 afterEach(() => { vi.unstubAllEnvs(); });
 
 it.each(['manual', 'headless', 'timeout'])('gates GST retrieval in %s mode', async mode => {

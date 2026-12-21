@@ -112,27 +112,44 @@ async function watchGstCaptcha(page: import('playwright').Page): Promise<() => B
  * Returns GST's errorCode ('' = CAPTCHA accepted, no error) or null when unsolved.
  */
 async function autoSolveGstCaptcha(
-  page: import('playwright').Page, shown: () => Buffer | undefined
+  page: import('playwright').Page, shown: () => Buffer | undefined, password: string
 ): Promise<string | null> {
   const nextImage = async (prev: Buffer | undefined) => {
     for (let i = 0; i < 60 && shown() === prev; i++) await page.waitForTimeout(250);
     return shown() === prev ? undefined : shown();
+  };
+  const refresh = async (prev: Buffer) => {
+    await page.locator('button[ng-click="refreshCaptcha()"]').click();
+    return nextImage(prev);
   };
   let png = shown() ?? (await nextImage(undefined));
   for (let submits = 0, refreshes = 0; png && submits < GST_MAX_SUBMITS && refreshes <= GST_MAX_REFRESHES; ) {
     const guess = await solveGstCaptcha(png);
     if (!guess) {
       refreshes++;
-      await page.locator('button[ng-click="refreshCaptcha()"]').click();
-      png = await nextImage(png);
+      png = await refresh(png);
       continue;
     }
     submits++;
-    await page.locator('#captcha').fill(guess);
+    // GST clears the password after a wrong CAPTCHA, which silently blocks the next submit.
+    await page.locator('input[type="password"]:visible').first().fill(password);
+    // Real keystrokes clear GST's invalid_captcha flag (fill() does not); the box must hold exactly the 6 digits, no stray space.
+    const captcha = page.locator('#captcha');
+    await captcha.fill('');
+    await captcha.pressSequentially(guess, { delay: 30 });
+    if ((await captcha.inputValue()) !== guess) {
+      await captcha.fill('');
+      await captcha.pressSequentially(guess, { delay: 30 });
+    }
     const [res] = await Promise.all([
-      page.waitForResponse((r) => GST_AUTH_URL.test(r.url()), { timeout: 30000 }),
+      page.waitForResponse((r) => GST_AUTH_URL.test(r.url()), { timeout: 15000 }).catch(() => null),
       page.locator('button[type="submit"]').click(),
     ]);
+    // No /authenticate call means GST's form validation blocked the submit; retry on a fresh CAPTCHA.
+    if (!res) {
+      png = await refresh(png);
+      continue;
+    }
     const body = (await res.json().catch(() => null)) as { errorCode?: string | null } | null;
     if (!body) return 'unexpected response';
     if (body.errorCode !== GST_WRONG_CAPTCHA) return body.errorCode ?? '';
@@ -158,7 +175,7 @@ async function gstLogin(
   await username.fill(credentials.username);
   await page.locator('input[type="password"]:visible').first().fill(credentials.password);
   // The username reveals the CAPTCHA. Never retry credential errors: repeated wrong passwords can lock the account.
-  const code = ocr ? await autoSolveGstCaptcha(page, shownCaptcha) : null;
+  const code = ocr ? await autoSolveGstCaptcha(page, shownCaptcha, credentials.password) : null;
   if (code) {
     return { portal: 'GST', status: 'failed',
       message: code === GST_BAD_CREDENTIALS ? 'GST rejected the username or password.' : `GST login failed (${code}).` };

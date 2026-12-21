@@ -146,8 +146,8 @@ export default function PasswordVault() {
       const msg = await openVaultPortalLogin(e);
       appToast({ message: msg, variant: 'success' });
     } catch (err: unknown) {
-      const ax = err as { response?: { data?: { error?: string } } };
-      void appAlert({ title: 'Portal login failed', message: ax.response?.data?.error || 'Portal login failed' });
+      const ax = err as { response?: { data?: { error?: string } }; message?: string };
+      void appAlert({ title: 'Portal login failed', message: ax.response?.data?.error || ax.message || 'Portal login failed' });
     }
   }
 
