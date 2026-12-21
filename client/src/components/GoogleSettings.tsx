@@ -8,7 +8,7 @@ type LinkState = { linked: boolean; email?: string; clientId: string; nonce: str
 
 export function GoogleSettingsButton() {
   const [open, setOpen] = useState(false);
-  return <div className="mb-5"><button className="btn-secondary" onClick={() => setOpen(true)}>Google sign-in</button>
+  return <div className="mb-5"><button type="button" className="btn-secondary" onClick={() => setOpen(true)}>Google sign-in</button>
     {open && <GoogleSettings close={() => setOpen(false)} />}</div>;
 }
 
@@ -16,7 +16,7 @@ export function GoogleSettings({ close }: { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [config, setConfig] = useState<LinkState>();
   const [step, setStep] = useState<'intro' | 'choose' | 'confirm' | 'done'>('intro');
-  const [credential, setCredential] = useState('');
+  const credential = useRef('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,10 +34,10 @@ export function GoogleSettings({ close }: { close: () => void }) {
     setBusy(true);
     setError('');
     try {
-      const { data } = await api.post('/auth/google/link', { password, credential, unlink: config.linked });
+      const { data } = await api.post('/auth/google/link', { password, credential: credential.current, unlink: config.linked });
       setConfig(data);
       setStep('done');
-      setCredential('');
+      credential.current = '';
     } catch (err) {
       setError((err as { response?: {data?: {error?: string}} }).response?.data?.error || 'Could not update Google sign-in. Try again.');
     } finally {
@@ -61,7 +61,7 @@ export function GoogleSettings({ close }: { close: () => void }) {
         <div className="flex gap-2"><ShieldCheck size={21} weight="fill" className="shrink-0" /><div><strong>Private sign-in</strong><p className="mt-1 text-zinc-600">Linking doesn’t give AuditIQ access to your Gmail messages or Drive files.</p></div></div>
         <div className="flex gap-2"><Lightning size={21} weight="fill" className="shrink-0" /><div><strong>Same AuditIQ account</strong><p className="mt-1 text-zinc-600">Choose a personal or work Google account. Your work email, files and permissions stay the same.</p></div></div>
       </div>}
-      {step === 'choose' && config && <GoogleButton config={config} onCredential={token => { setCredential(token); setStep('confirm'); }} />}
+      {step === 'choose' && config && <GoogleButton config={config} onCredential={token => { credential.current = token; setStep('confirm'); }} />}
       <form onSubmit={e => { e.preventDefault(); if (step === 'confirm') void confirm(); else if (step === 'done') close(); else setStep(linked ? 'confirm' : 'choose'); }}>
         {step === 'confirm' && <label className="block font-medium">AuditIQ password
           <input type="password" autoComplete="current-password" required className="mt-2 block w-full rounded-xl border border-zinc-300 bg-white p-3" value={password} onChange={e => setPassword(e.target.value)} /></label>}
@@ -71,7 +71,7 @@ export function GoogleSettings({ close }: { close: () => void }) {
            config && !config.enabled ? 'Google sign-in is unavailable.' : 'Only link a Google account you control.'}
         </p>
         {error && <p role="alert" className="mb-4 text-sm text-red-700">{error}</p>}
-        {step !== 'choose' && <button disabled={busy || (!config?.enabled && !linked && step !== 'done')}
+        {step !== 'choose' && <button type="submit" disabled={busy || (!config?.enabled && !linked && step !== 'done')}
           className="w-full rounded-lg bg-[#171329] px-3 py-4 font-medium text-white hover:bg-[#30294c] disabled:opacity-50">
           {busy ? 'Saving…' : step === 'done' ? 'Done' : linked ? 'Unlink Google account' : step === 'confirm' ? 'Confirm and link' : 'Connect your account'}
         </button>}
