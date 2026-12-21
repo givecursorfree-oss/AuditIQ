@@ -1,16 +1,39 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import path from 'path';
 import fs from 'fs';
 import { prisma } from '../index.js';
 import { authenticate, requireStaff, AuthRequest } from '../middleware/auth.js';
-import { getEnv } from '../lib/env.js';
+import { verifyAccessToken } from '../lib/sessionCookies.js';
 import logger from '../lib/logger.js';
+import { canAccessDocument, canMutateDocument } from '../lib/documentAccess.js';
 import { shareRecipientMatches } from '../lib/shareAccess.js';
 
 const router = Router();
+
+type ShareDocument = Parameters<typeof canAccessDocument>[3];
+type ShareActor = Pick<NonNullable<AuthRequest['user']>, 'id' | 'role' | 'firmId'>;
+
+async function canShareDocument(actor: ShareActor, document: ShareDocument): Promise<boolean> {
+  return Boolean(actor.firmId && actor.firmId === document.firmId) &&
+    canMutateDocument(actor.id, actor.role, document) &&
+    await canAccessDocument(actor.id, actor.role, actor.firmId, document);
+}
+
+async function loadShareDocument(share: { documentId: string; sharedById: string }) {
+  const [document, issuer] = await Promise.all([
+    prisma.document.findUnique({ where: { id: share.documentId } }),
+    prisma.user.findUnique({
+      where: { id: share.sharedById },
+      select: { id: true, role: true, firmId: true, isActive: true, firstName: true, lastName: true },
+    }),
+  ]);
+  if (!document || !issuer?.isActive || issuer.role === 'Client' || !(await canShareDocument(issuer, document))) {
+    return null;
+  }
+  return { document, issuer };
+}
 // NOTE: no global authenticate here — /access/:token and /info/:token are
 // intentionally public (protected by unguessable token + optional password + expiry).
 // All other routes apply `authenticate` explicitly.
@@ -37,7 +60,7 @@ router.post('/', authenticate, requireStaff, async (req: AuthRequest, res: Respo
     const doc = await prisma.document.findFirst({
       where: { id: data.documentId, firmId: req.user!.firmId },
     });
-    if (!doc) {
+    if (!doc || !(await canShareDocument(req.user!, doc))) {
       res.status(404).json({ error: 'Document not found' });
       return;
     }
@@ -85,11 +108,13 @@ router.get('/', authenticate, requireStaff, async (req: AuthRequest, res: Respon
     const docIds = [...new Set(shares.map(s => s.documentId))];
     const docs = await prisma.document.findMany({
       where: { id: { in: docIds } },
-      select: { id: true, fileName: true, originalName: true, mimeType: true, size: true },
     });
-    const docMap = new Map(docs.map(d => [d.id, d]));
+    const permitted = await Promise.all(docs.map(async (doc) =>
+      await canShareDocument(req.user!, doc) ? doc : null
+    ));
+    const docMap = new Map(permitted.flatMap(doc => doc ? [[doc.id, doc] as const] : []));
 
-    res.json(shares.map(s => {
+    res.json(shares.filter(s => docMap.has(s.documentId)).map(s => {
       const doc = docMap.get(s.documentId);
       return {
         id: s.id,
@@ -171,13 +196,12 @@ async function viewerEmailFromRequest(req: AuthRequest): Promise<string | undefi
     (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : null);
   if (!token) return undefined;
   try {
-    const payload = jwt.verify(token, getEnv().JWT_SECRET, { algorithms: ['HS256'] }) as { id?: string };
-    if (!payload.id) return undefined;
+    const { id } = verifyAccessToken(token);
     const user = await prisma.user.findUnique({
-      where: { id: payload.id },
-      select: { email: true, isActive: true },
+      where: { id },
+      select: { email: true, isActive: true, mustChangePassword: true },
     });
-    return user?.isActive ? user.email : undefined;
+    return user?.isActive && !user.mustChangePassword ? user.email : undefined;
   } catch {
     return undefined;
   }
@@ -261,12 +285,13 @@ async function accessSharedDocument(req: AuthRequest, res: Response): Promise<vo
     }
 
     // Fetch the actual document (no relation in schema)
-    const doc = await prisma.document.findUnique({ where: { id: share.documentId } });
-    if (!doc) {
+    const shareSource = await loadShareDocument(share);
+    if (!shareSource) {
       res.status(404).json({ error: 'Document no longer exists' });
       return;
     }
 
+    const { document: doc } = shareSource;
     const bumped = await prisma.documentShare.updateMany({
       where: {
         id: share.id,
@@ -313,17 +338,12 @@ router.get('/info/:token', async (req: AuthRequest, res: Response): Promise<void
       return;
     }
 
-    // Fetch document and sharer info separately (no relation in schema)
-    const [doc, sharer] = await Promise.all([
-      prisma.document.findUnique({
-        where: { id: share.documentId },
-        select: { fileName: true, originalName: true, mimeType: true, size: true },
-      }),
-      prisma.user.findUnique({
-        where: { id: share.sharedById },
-        select: { firstName: true, lastName: true },
-      }),
-    ]);
+    const shareSource = await loadShareDocument(share);
+    if (!shareSource) {
+      res.status(404).json({ error: 'Share link not found' });
+      return;
+    }
+    const { document: doc, issuer: sharer } = shareSource;
 
     const requiresPassword = !!share.password;
     const requiresAuth = !!share.sharedWithEmail;

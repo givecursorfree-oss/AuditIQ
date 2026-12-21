@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mail preview — MKD &amp; Associates</title>
+  <style>
+    :root {
+      --text: #1a1a1a;
+      --muted: #5c5c5c;
+      --rule: #d0d0d0;
+      --bg: #ececec;
+      --navy: #1b2a4a;
+      --link: #1b2a4a;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+      font-size: 14px;
+      color: var(--text);
+      background: var(--bg);
+      line-height: 1.45;
+    }
+
+    /* Quiet app chrome — not a landing page */
+    .chrome {
+      background: #fff;
+      border-bottom: 1px solid var(--rule);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px 20px;
+    }
+    .chrome h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--navy);
+      flex: 1;
+      min-width: 180px;
+    }
+    .chrome h1 span {
+      font-weight: 400;
+      color: var(--muted);
+      margin-left: 8px;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0;
+      border: 1px solid var(--rule);
+    }
+    .tabs button {
+      appearance: none;
+      margin: 0;
+      border: 0;
+      border-right: 1px solid var(--rule);
+      background: #fff;
+      color: var(--text);
+      padding: 8px 14px;
+      font: 400 13px/1.2 "Segoe UI", Tahoma, Arial, sans-serif;
+      cursor: pointer;
+    }
+    .tabs button:last-child { border-right: 0; }
+    .tabs button:hover { background: #f5f5f5; }
+    .tabs button.active {
+      background: var(--navy);
+      color: #fff;
+      font-weight: 600;
+    }
+    .tabs button:focus-visible {
+      outline: 2px solid var(--navy);
+      outline-offset: -2px;
+      z-index: 1;
+    }
+
+    .page {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 16px 48px;
+      display: grid;
+      grid-template-columns: 1fr 260px;
+      gap: 24px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .page { grid-template-columns: 1fr; }
+    }
+
+    .canvas {
+      background: #fff;
+      border: 1px solid #c8c8c8;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .notes {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .notes h2 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--navy);
+    }
+    .notes ul {
+      margin: 0;
+      padding: 0 0 0 16px;
+    }
+    .notes li { margin: 0 0 6px; }
+    .notes p {
+      margin: 0 0 12px;
+      line-height: 1.5;
+    }
+
+    .view { display: none; }
+    .view.active { display: block; }
+
+    .plain {
+      margin: 0;
+      padding: 24px 28px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      color: #222;
+      background: #fafafa;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="chrome">
+    <h1>Outgoing mail preview <span>HTML · not sent</span></h1>
+    <div class="tabs" role="tablist" aria-label="Template">
+      <button type="button" class="active" data-view="data" role="tab" aria-selected="true">Document request</button>
+      <button type="button" data-view="reminder" role="tab" aria-selected="false">Reminder</button>
+      <button type="button" data-view="filing" role="tab" aria-selected="false">Filing</button>
+      <button type="button" data-view="letter" role="tab" aria-selected="false">Engagement letter</button>
+      <button type="button" data-view="gstr" role="tab" aria-selected="false">GSTR</button>
+      <button type="button" data-view="billing" role="tab" aria-selected="false">Fees</button>
+      <button type="button" data-view="plain" role="tab" aria-selected="false">Plain text</button>
+    </div>
+  </header>
+
+  <div class="page">
+    <main class="canvas" id="canvas" aria-live="polite">
+
+      <!-- Document request -->
+      <div class="view active" id="view-data">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;background:#ffffff;">
+          <tr>
+            <td style="padding:28px 32px 20px;border-bottom:2px solid #1b2a4a;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="vertical-align:top;width:56px;padding-right:14px;">
+                    <img src="../client/public/logo-light.png" width="48" height="48" alt="MKD &amp; Associates" style="display:block;width:48px;height:48px;border:0;" />
+                  </td>
+                  <td style="vertical-align:top;">
+                    <div style="font-size:18px;font-weight:700;color:#1b2a4a;letter-spacing:0.01em;">MKD &amp; Associates</div>
+                    <div style="font-size:12px;color:#444;margin-top:2px;">Chartered Accountants</div>
+                    <div style="font-size:11px;color:#666;margin-top:6px;">FRN 000000W &nbsp;|&nbsp; GSTIN 27AAAAA0000A1Z5</div>
+                  </td>
+                  <td style="vertical-align:top;text-align:right;font-size:11px;color:#555;line-height:1.5;">
+                    12, Business Plaza<br />
+                    MG Road, Pune 411001<br />
+                    Tel: +91 20 0000 0000<br />
+                    <a href="mailto:office@mkdca.in" style="color:#1b2a4a;text-decoration:none;">office@mkdca.in</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px 0;font-size:12px;color:#444;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:12px;color:#444;">
+                <tr>
+                  <td style="padding:0 0 4px;width:70px;"><strong style="color:#1a1a1a;">Our Ref</strong></td>
+                  <td style="padding:0 0 4px;">DR/2025-26/0142</td>
+                </tr>
+                <tr>
+                  <td style="padding:0 0 4px;"><strong style="color:#1a1a1a;">Date</strong></td>
+                  <td style="padding:0 0 4px;">29 September 2026</td>
+                </tr>
+                <tr>
+                  <td style="padding:0 0 4px;"><strong style="color:#1a1a1a;">FY</strong></td>
+                  <td style="padding:0 0 4px;">2025-26</td>
+                </tr>
+                <tr>
+                  <td style="padding:0 0 4px;"><strong style="color:#1a1a1a;">Cc</strong></td>
+                  <td style="padding:0 0 4px;">CA Amit Kulkarni (Manager); CA Priya Mehta (Partner)</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 32px 8px;font-size:14px;line-height:1.55;font-family:Georgia,'Times New Roman',Times,serif;">
+              <p style="margin:0 0 14px;">Dear Mr Rajesh Sharma,</p>
+              <p style="margin:0 0 14px;">
+                With reference to our engagement for <strong>Tax Audit under section 44AB</strong> in respect of
+                <strong>ABC Traders Private Limited</strong>, we request you to kindly furnish the particulars listed below
+                to enable us to proceed with our work.
+              </p>
+              <p style="margin:0 0 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;color:#1b2a4a;">PARTICULARS REQUIRED</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;">
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;background:#f3f3f3;font-weight:700;width:28px;">No.</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;background:#f3f3f3;font-weight:700;">Particulars</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;background:#f3f3f3;font-weight:700;width:130px;">Period</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;vertical-align:top;">1</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">Final Trial Balance</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">FY 2025-26</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;vertical-align:top;">2</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">Bank statements (all accounts)</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">01.04.2025 – 31.03.2026</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;vertical-align:top;">3</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">GSTR-1 and GSTR-3B extracts</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">FY 2025-26</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;vertical-align:top;">4</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">Fixed asset register and depreciation schedule</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">As on 31.03.2026</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;vertical-align:top;">5</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">Form 26AS / AIS / TIS (downloaded)</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">AY 2026-27</td>
+                </tr>
+              </table>
+              <p style="margin:0 0 14px;">
+                Kindly arrange to provide the above <strong>on or before 10 October 2026</strong>.
+                You may upload the documents through the client portal, or reply to this email with the attachments.
+              </p>
+              <p style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;">
+                <a href="#" style="display:inline-block;padding:10px 18px;background:#1b2a4a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">Open client portal</a>
+              </p>
+              <p style="margin:0 0 4px;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;color:#1b2a4a;">ENCLOSURES</p>
+              <p style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#333;">
+                1. Checklist_TaxAudit_ABC_Traders.pdf<br />
+                2. Document_Request_List_FY2526.xlsx
+              </p>
+              <p style="margin:0 0 4px;">Yours faithfully,</p>
+              <p style="margin:0 0 2px;">For MKD &amp; Associates</p>
+              <p style="margin:0 0 14px;font-size:13px;color:#555;">Chartered Accountants</p>
+              <p style="margin:0 0 2px;"><strong>CA Priya Mehta</strong></p>
+              <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#555;">Partner &nbsp;|&nbsp; Membership No. 123456</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px 32px 28px;font-family:Arial,Helvetica,sans-serif;font-size:10px;color:#777;line-height:1.45;border-top:1px solid #ddd;margin-top:8px;">
+              This email and any attachments are confidential and intended solely for the addressee. If you have received this message in error, please notify the sender and delete it. This communication does not constitute a professional opinion or attestation unless expressly stated.
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- Reminder -->
+      <div class="view" id="view-reminder">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;background:#ffffff;">
+          <tr>
+            <td style="padding:28px 32px 20px;border-bottom:2px solid #1b2a4a;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="vertical-align:top;width:56px;padding-right:14px;">
+                    <img src="../client/public/logo-light.png" width="48" height="48" alt="" style="display:block;width:48px;height:48px;border:0;" />
+                  </td>
+                  <td style="vertical-align:top;">
+                    <div style="font-size:18px;font-weight:700;color:#1b2a4a;">MKD &amp; Associates</div>
+                    <div style="font-size:12px;color:#444;margin-top:2px;">Chartered Accountants</div>
+                  </td>
+                  <td style="vertical-align:top;text-align:right;font-size:11px;color:#555;line-height:1.5;">
+                    12, Business Plaza, Pune 411001<br />
+                    +91 20 0000 0000 · office@mkdca.in
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px 0;font-size:12px;color:#444;">
+              <strong style="color:#1a1a1a;">Our Ref</strong> DR/2025-26/0142-R2 &nbsp;&nbsp;
+              <strong style="color:#1a1a1a;">Date</strong> 29 September 2026 &nbsp;&nbsp;
+              <span style="display:inline-block;padding:2px 8px;border:1px solid #8a1c1c;color:#8a1c1c;font-size:11px;font-weight:700;">REMINDER 2 OF 3</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 32px 28px;font-size:14px;line-height:1.55;font-family:Georgia,'Times New Roman',Times,serif;">
+              <p style="margin:0 0 14px;">Dear Mr Rajesh Sharma,</p>
+              <p style="margin:0 0 14px;">
+                We write further to our letter dated 15 September 2026. The following particulars in respect of
+                <strong>Tax Audit u/s 44AB — ABC Traders Private Limited</strong> are still awaited:
+              </p>
+              <ol style="margin:0 0 14px;padding-left:20px;">
+                <li>Final Trial Balance</li>
+                <li>Bank statements (all accounts)</li>
+                <li>Form 26AS / AIS / TIS</li>
+              </ol>
+              <p style="margin:0 0 14px;">
+                We shall be obliged if you could kindly arrange to furnish the same at the earliest, or reply to this email with a brief status update.
+              </p>
+              <p style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;">
+                <a href="#" style="display:inline-block;padding:10px 18px;background:#1b2a4a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">Open client portal</a>
+              </p>
+              <p style="margin:0 0 4px;">Yours faithfully,</p>
+              <p style="margin:0 0 14px;">For MKD &amp; Associates<br />Chartered Accountants</p>
+              <p style="margin:0;"><strong>CA Priya Mehta</strong><br /><span style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#555;">Partner</span></p>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- Filing -->
+      <div class="view" id="view-filing">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;background:#ffffff;">
+          <tr>
+            <td style="padding:28px 32px 20px;border-bottom:2px solid #1b2a4a;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="vertical-align:top;width:56px;padding-right:14px;">
+                    <img src="../client/public/logo-light.png" width="48" height="48" alt="" style="display:block;width:48px;height:48px;border:0;" />
+                  </td>
+                  <td style="vertical-align:top;">
+                    <div style="font-size:18px;font-weight:700;color:#1b2a4a;">MKD &amp; Associates</div>
+                    <div style="font-size:12px;color:#444;margin-top:2px;">Chartered Accountants</div>
+                  </td>
+                  <td style="vertical-align:top;text-align:right;font-size:11px;color:#555;line-height:1.5;">
+                    12, Business Plaza, Pune 411001<br />
+                    +91 20 0000 0000 · office@mkdca.in
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 32px 28px;font-size:14px;line-height:1.55;font-family:Georgia,'Times New Roman',Times,serif;">
+              <p style="margin:0 0 14px;">Dear Mr Rajesh Sharma,</p>
+              <p style="margin:0 0 14px;">
+                We are pleased to confirm that the <strong>Tax Audit Report (Form 3CA/3CD)</strong> in respect of
+                <strong>ABC Traders Private Limited</strong> has been e-filed on <strong>29 September 2026</strong>.
+              </p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;">
+                <tr>
+                  <td style="padding:10px 12px;border:1px solid #ccc;width:100px;background:#f3f3f3;font-weight:700;">UDIN</td>
+                  <td style="padding:10px 12px;border:1px solid #ccc;letter-spacing:0.03em;">25123456ABCDE12345</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 12px;border:1px solid #ccc;background:#f3f3f3;font-weight:700;">Enclosure</td>
+                  <td style="padding:10px 12px;border:1px solid #ccc;">Filed_3CD_ABC_Traders_AY2627.pdf</td>
+                </tr>
+              </table>
+              <p style="margin:0 0 14px;">A copy is available in your client portal for your records. Kindly retain the same.</p>
+              <p style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;">
+                <a href="#" style="display:inline-block;padding:10px 18px;background:#1b2a4a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">View in portal</a>
+              </p>
+              <p style="margin:0 0 4px;">Yours faithfully,</p>
+              <p style="margin:0 0 14px;">For MKD &amp; Associates<br />Chartered Accountants</p>
+              <p style="margin:0;"><strong>CA Priya Mehta</strong><br /><span style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#555;">Partner</span></p>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- Engagement letter -->
+      <div class="view" id="view-letter">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;background:#ffffff;">
+          <tr>
+            <td style="padding:28px 32px 20px;border-bottom:2px solid #1b2a4a;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="vertical-align:top;width:56px;padding-right:14px;">
+                    <img src="../client/public/logo-light.png" width="48" height="48" alt="" style="display:block;width:48px;height:48px;border:0;" />
+                  </td>
+                  <td style="vertical-align:top;">
+                    <div style="font-size:18px;font-weight:700;color:#1b2a4a;">MKD &amp; Associates</div>
+                    <div style="font-size:12px;color:#444;margin-top:2px;">Chartered Accountants</div>
+                  </td>
+                  <td style="vertical-align:top;text-align:right;font-size:11px;color:#555;line-height:1.5;">
+                    12, Business Plaza, Pune 411001<br />
+                    +91 20 0000 0000 · office@mkdca.in
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px 0;font-size:12px;color:#444;">
+              <strong style="color:#1a1a1a;">Our Ref</strong> EL/2025-26/0088 &nbsp;&nbsp;
+              <strong style="color:#1a1a1a;">Date</strong> 29 September 2026 &nbsp;&nbsp;
+              <strong style="color:#1a1a1a;">Cc</strong> CA Amit Kulkarni; CA Priya Mehta
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 32px 28px;font-size:14px;line-height:1.55;font-family:Georgia,'Times New Roman',Times,serif;">
+              <p style="margin:0 0 14px;">Dear Sirs,</p>
+              <p style="margin:0 0 14px;">
+                Please find enclosed our engagement letter for the <strong>Statutory Audit</strong> of
+                <strong>ABC Traders Private Limited</strong> for the financial year <strong>2025-26</strong>.
+              </p>
+              <p style="margin:0 0 14px;">
+                We request you to kindly review the terms, and thereafter sign and return one copy
+                (or accept the same through the client portal) to confirm your acceptance of the engagement.
+              </p>
+              <p style="margin:0 0 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;color:#1b2a4a;">ENCLOSURE</p>
+              <p style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;font-size:13px;">Engagement_Letter_ABC_Traders_FY2526.pdf</p>
+              <p style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;">
+                <a href="#" style="display:inline-block;padding:10px 18px;background:#1b2a4a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">Review and accept</a>
+              </p>
+              <p style="margin:0 0 4px;">Yours faithfully,</p>
+              <p style="margin:0 0 14px;">For MKD &amp; Associates<br />Chartered Accountants</p>
+              <p style="margin:0;"><strong>CA Priya Mehta</strong><br /><span style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#555;">Partner</span></p>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- GSTR -->
+      <div class="view" id="view-gstr">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;background:#ffffff;">
+          <tr>
+            <td style="padding:28px 32px 20px;border-bottom:2px solid #1b2a4a;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="vertical-align:top;width:56px;padding-right:14px;">
+                    <img src="../client/public/logo-light.png" width="48" height="48" alt="" style="display:block;width:48px;height:48px;border:0;" />
+                  </td>
+                  <td style="vertical-align:top;">
+                    <div style="font-size:18px;font-weight:700;color:#1b2a4a;">MKD &amp; Associates</div>
+                    <div style="font-size:12px;color:#444;margin-top:2px;">Chartered Accountants</div>
+                  </td>
+                  <td style="vertical-align:top;text-align:right;font-size:11px;color:#555;line-height:1.5;">
+                    12, Business Plaza, Pune 411001<br />
+                    +91 20 0000 0000 · office@mkdca.in
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 32px 28px;font-size:14px;line-height:1.55;font-family:Georgia,'Times New Roman',Times,serif;">
+              <p style="margin:0 0 14px;">Dear Mr Rajesh Sharma,</p>
+              <p style="margin:0 0 14px;">
+                For preparation and filing of <strong>GSTR-1 / GSTR-3B</strong> for the tax period
+                <strong>September 2026</strong>, please share the following by <strong>8 October 2026</strong>:
+              </p>
+              <ol style="margin:0 0 14px;padding-left:20px;">
+                <li>Sales register / e-invoice data</li>
+                <li>Purchase register, including debit and credit notes</li>
+                <li>HSN summary workings</li>
+              </ol>
+              <p style="margin:0 0 18px;">Please reply to this email or upload the documents through the client portal.</p>
+              <p style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;">
+                <a href="#" style="display:inline-block;padding:10px 18px;background:#1b2a4a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;">Open client portal</a>
+              </p>
+              <p style="margin:0 0 4px;">Yours faithfully,</p>
+              <p style="margin:0;"><strong>CA Priya Mehta</strong><br /><span style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#555;">Partner, MKD &amp; Associates</span></p>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- Billing / fees -->
+      <div class="view" id="view-billing">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;background:#ffffff;">
+          <tr>
+            <td style="padding:28px 32px 20px;border-bottom:2px solid #1b2a4a;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="vertical-align:top;width:56px;padding-right:14px;">
+                    <img src="../client/public/logo-light.png" width="48" height="48" alt="" style="display:block;width:48px;height:48px;border:0;" />
+                  </td>
+                  <td style="vertical-align:top;">
+                    <div style="font-size:18px;font-weight:700;color:#1b2a4a;">MKD &amp; Associates</div>
+                    <div style="font-size:12px;color:#444;margin-top:2px;">Chartered Accountants</div>
+                  </td>
+                  <td style="vertical-align:top;text-align:right;font-size:11px;color:#555;line-height:1.5;">
+                    12, Business Plaza, Pune 411001<br />
+                    +91 20 0000 0000 · office@mkdca.in
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 32px 28px;font-size:14px;line-height:1.55;font-family:Georgia,'Times New Roman',Times,serif;">
+              <p style="margin:0 0 14px;">Dear Mr Rajesh Sharma,</p>
+              <p style="margin:0 0 14px;">
+                We refer to our professional services in respect of
+                <strong>Tax Audit — ABC Traders Private Limited</strong> (filed on 29 September 2026).
+                Our invoice for fees is enclosed for your kind attention.
+              </p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;">
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;background:#f3f3f3;font-weight:700;">Invoice No.</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">INV/2025-26/089</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;background:#f3f3f3;font-weight:700;">Amount</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">Rs. 75,000 plus applicable GST</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 10px;border:1px solid #ccc;background:#f3f3f3;font-weight:700;">Enclosure</td>
+                  <td style="padding:8px 10px;border:1px solid #ccc;">Tax_Invoice_INV089.pdf</td>
+                </tr>
+              </table>
+              <p style="margin:0 0 14px;">We request you to kindly arrange for payment at your earliest convenience. Bank particulars are stated on the invoice.</p>
+              <p style="margin:0 0 4px;">Yours faithfully,</p>
+              <p style="margin:0 0 14px;">For MKD &amp; Associates<br />Chartered Accountants</p>
+              <p style="margin:0;"><strong>CA Priya Mehta</strong><br /><span style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#555;">Partner</span></p>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- Plain text -->
+      <div class="view" id="view-plain">
+        <pre class="plain">From: MKD &amp; Associates &lt;office@mkdca.in&gt;
+To: rajesh@abctraders.in
+Cc: amit.kulkarni@mkdca.in; priya.mehta@mkdca.in
+Subject: Document request — Tax Audit u/s 44AB — ABC Traders Pvt. Ltd. (Our Ref: DR/2025-26/0142)
+
+Dear Mr Rajesh Sharma,
+
+With reference to our engagement for Tax Audit under section 44AB in respect of ABC Traders Private Limited, we request you to kindly furnish the following particulars on or before 10 October 2026:
+
+1. Final Trial Balance — FY 2025-26
+2. Bank statements (all accounts) — 01.04.2025 to 31.03.2026
+3. GSTR-1 and GSTR-3B extracts — FY 2025-26
+4. Fixed asset register and depreciation schedule — as on 31.03.2026
+5. Form 26AS / AIS / TIS — AY 2026-27
+
+Enclosures:
+1. Checklist_TaxAudit_ABC_Traders.pdf
+2. Document_Request_List_FY2526.xlsx
+
+You may upload the documents through the client portal, or reply to this email with the attachments.
+Portal: https://app.example.com/client/dashboard
+
+Yours faithfully,
+For MKD &amp; Associates
+Chartered Accountants
+
+CA Priya Mehta
+Partner | Membership No. 123456
+
+--
+MKD &amp; Associates, Chartered Accountants
+12, Business Plaza, MG Road, Pune 411001
+Tel: +91 20 0000 0000 | office@mkdca.in
+FRN 000000W | GSTIN 27AAAAA0000A1Z5
+
+This email is confidential and intended solely for the addressee.</pre>
+      </div>
+    </main>
+
+    <aside class="notes">
+      <h2>Format notes</h2>
+      <p>Letterhead style used by CA firms: navy rule, Our Ref / Date, formal salutation, numbered particulars table, partner sign-off, short confidentiality line.</p>
+      <ul>
+        <li>Logo + firm block + address</li>
+        <li>Manager / partner on Cc</li>
+        <li>Enclosures listed (no icons)</li>
+        <li>Reply-to-this-email instruction</li>
+        <li>Reminder marked 2 of 3</li>
+        <li>Plain-text multipart version</li>
+      </ul>
+      <p style="margin-top:16px;">Preview only. Not connected to the application.</p>
+    </aside>
+  </div>
+
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll('.tabs button[data-view]');
+      var views = document.querySelectorAll('.view');
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          buttons.forEach(function (b) {
+            b.classList.remove('active');
+            b.setAttribute('aria-selected', 'false');
+          });
+          btn.classList.add('active');
+          btn.setAttribute('aria-selected', 'true');
+          var id = 'view-' + btn.getAttribute('data-view');
+          views.forEach(function (v) {
+            v.classList.toggle('active', v.id === id);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

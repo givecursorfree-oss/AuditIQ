@@ -23,7 +23,7 @@ import {
 import { generateTotpSecret, verifyTotp, totpAuthUri } from '../lib/totp.js';
 import { encryptSecret, decryptSecret } from '../lib/vaultCrypto.js';
 import { isSessionAbsolutelyExpired } from '../lib/sessionPolicy.js';
-import { setTokensCookie } from '../lib/sessionCookies.js';
+import { issueAccessToken, setTokensCookie } from '../lib/sessionCookies.js';
 
 const router = Router();
 
@@ -302,8 +302,7 @@ router.get('/verify-email', async (req: Request, res: Response): Promise<void> =
 // POST /api/auth/register — staff signup (disabled in production unless ALLOW_STAFF_REGISTRATION=true)
 router.post('/register', async (req: Request, res: Response): Promise<void> => {
   try {
-    const userCount = await prisma.user.count();
-    if (userCount > 0 && !getEnv().ALLOW_STAFF_REGISTRATION) {
+    if (!getEnv().ALLOW_STAFF_REGISTRATION) {
       res.status(403).json({
         error: 'Staff registration is disabled. Ask your firm administrator for an account.',
       });
@@ -322,32 +321,16 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
     const passwordHash = await bcrypt.hash(data.password, 12);
     const initials = (data.firstName[0] + data.lastName[0]).toUpperCase();
 
-    // Privilege-escalation guard: only the bootstrap (first) user may be Partner.
-    // Later self-registrations are always created as Staff — elevated roles must
-    // be granted by an admin from Settings, never self-assigned.
-    const role = userCount === 0 ? 'Partner' : 'Staff';
-    if (userCount > 0 && data.role && data.role !== 'Staff') {
-      logger.warn('Self-registration requested elevated role — coerced to Staff', {
-        email,
-        requestedRole: data.role,
-      });
+    const role = 'Staff';
+    const firm = await prisma.firm.findFirst({
+      where: { users: { some: { role: { in: ['Partner', 'Admin'] }, isActive: true } } },
+      select: { id: true },
+    });
+    if (!firm) {
+      res.status(403).json({ error: 'A firm administrator must finish setup before staff can register.' });
+      return;
     }
-
-    // Create firm if this is the first user (Partner)
-    let firmId: string | null = null;
-    if (userCount === 0) {
-      const firm = await prisma.firm.create({
-        data: {
-          name: data.firmName || 'M.K. Dandeker & Co LLP',
-          city: 'Mumbai',
-          state: 'Maharashtra',
-        },
-      });
-      firmId = firm.id;
-    } else {
-      const firstUser = await prisma.user.findFirst({ where: { firmId: { not: null } } });
-      firmId = firstUser?.firmId ?? null;
-    }
+    const firmId = firm.id;
 
     const user = await prisma.user.create({
       data: {
@@ -364,11 +347,7 @@ router.post('/register', async (req: Request, res: Response): Promise<void> => {
       },
     });
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role, firmId: user.firmId },
-      getEnv().JWT_SECRET,
-      { expiresIn: '15m' }
-    );
+    const token = issueAccessToken(user.id);
     const refreshToken = generateToken();
     await prisma.user.update({
       where: { id: user.id },
@@ -578,11 +557,7 @@ async function issueSession(
   user: LoginUser,
   extra: Record<string, unknown> = {}
 ): Promise<void> {
-  const token = jwt.sign(
-    { id: user.id, email: user.email, role: user.role, firmId: user.firmId },
-    getEnv().JWT_SECRET,
-    { expiresIn: '15m' }
-  );
+  const token = issueAccessToken(user.id);
   const refreshToken = generateToken();
   const staffRoles = ['Partner', 'Admin', 'Manager', 'Staff', 'Intern'];
   const sessionStartedAt = new Date();
@@ -1108,11 +1083,7 @@ router.post('/refresh', async (req: Request, res: Response): Promise<void> => {
     }
 
     // Generate new tokens (rotation: old token is invalidated)
-    const newToken = jwt.sign(
-      { id: user.id, email: user.email, role: user.role, firmId: user.firmId },
-      getEnv().JWT_SECRET,
-      { expiresIn: '15m' }
-    );
+    const newToken = issueAccessToken(user.id);
     const newRefreshToken = generateToken();
     await prisma.user.update({
       where: { id: user.id },

@@ -8,7 +8,7 @@ export type ParticipantInput = {
   workType?: string;
   workTypeOther?: string;
   notes?: string;
-  /** Approver picked for this person. That manager or partner approves this share. */
+  /** Approver resolved by the server for this participant. */
   managerId?: string;
 };
 
@@ -56,9 +56,10 @@ async function loadEngagementManagerMap(
 export async function createParticipantsAndApprovals(
   claimId: string,
   amount: number,
-  participants: ParticipantInput[]
+  participants: ParticipantInput[],
+  db: Prisma.TransactionClient
 ): Promise<void> {
-  // Deduplicate by userId (last wins metadata); keep order for stable shares
+  // Keep the first row for each user to preserve share order.
   const seen = new Set<string>();
   const unique = participants.filter((p) => {
     if (seen.has(p.userId)) return false;
@@ -72,14 +73,7 @@ export async function createParticipantsAndApprovals(
       ? Math.round((amount - share * (unique.length - 1)) * 100) / 100
       : share
   );
-  const users = await prisma.user.findMany({
-    where: { id: { in: unique.map((p) => p.userId) } },
-    select: { id: true, reportsToId: true },
-  });
-  const reportsMap = new Map(users.map((u) => [u.id, u.reportsToId]));
-  const engagementMap = await loadEngagementManagerMap(unique.map((p) => p.engagementId ?? ''));
-
-  await prisma.expenseClaimParticipant.createMany({
+  await db.expenseClaimParticipant.createMany({
     data: unique.map((p, i) => ({
       claimId,
       userId: p.userId,
@@ -89,30 +83,20 @@ export async function createParticipantsAndApprovals(
       workTypeOther: p.workTypeOther,
       notes: p.notes,
       amountShare: shares[i],
-      managerId: resolveParticipantManagerId(
-        reportsMap.get(p.userId),
-        p.engagementId,
-        engagementMap,
-        p.managerId
-      ),
+      managerId: p.managerId,
     })),
   });
 
   const byManager = new Map<string, number>();
   for (let i = 0; i < unique.length; i++) {
     const p = unique[i];
-    const mgr = resolveParticipantManagerId(
-      reportsMap.get(p.userId),
-      p.engagementId,
-      engagementMap,
-      p.managerId
-    );
+    const mgr = p.managerId;
     if (!mgr) continue;
     byManager.set(mgr, (byManager.get(mgr) ?? 0) + shares[i]);
   }
 
   for (const [managerId, teamAmount] of byManager) {
-    await prisma.expenseClaimManagerApproval.create({
+    await db.expenseClaimManagerApproval.create({
       data: { claimId, managerId, teamAmount, status: 'pending' },
     });
   }

@@ -34,7 +34,7 @@ export async function ensureUserRoleLinked(userId: string, roleName: string): Pr
 
   if ((!user.roleId || roleMismatch) && SYSTEM_ROLES.includes(roleName as (typeof SYSTEM_ROLES)[number])) {
     const role = await prisma.role.findFirst({
-      where: { name: user.role },
+      where: { name: user.role, firmId: null },
       select: { id: true },
     });
     if (role) {
@@ -46,49 +46,51 @@ export async function ensureUserRoleLinked(userId: string, roleName: string): Pr
   }
 }
 
-async function permissionsForRoleName(roleName: string): Promise<PermissionKey[]> {
-  const role = await prisma.role.findFirst({
-    where: { name: roleName },
-    select: {
-      permissions: {
-        select: {
-          permission: { select: { module: true, action: true } },
-        },
-      },
-    },
-  });
-  const perms = role?.permissions?.map((rp) => rp.permission) ?? [];
-  return perms.map((p) => `${p.module}:${p.action}` as PermissionKey);
-}
-
-/** Load permission keys as `module:action` for a user (from role in DB — used for sidebar + UI). */
+/** Load the same effective permissions for API authorization and the sidebar. */
 export async function getUserPermissionKeys(
   userId: string,
   roleName: string
 ): Promise<PermissionKey[]> {
   await ensureUserRoleLinked(userId, roleName);
-
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
+      firmId: true,
       roleRef: {
         select: {
-          permissions: {
-            select: {
-              permission: { select: { module: true, action: true } },
-            },
-          },
+          id: true,
+          firmId: true,
+          isActive: true,
+          permissions: { select: { permission: { select: { module: true, action: true } } } },
         },
       },
     },
   });
+  if (!user) return [];
+  const role = user.roleRef ?? await prisma.role.findFirst({
+    where: { name: roleName, firmId: null },
+    select: {
+      id: true,
+      firmId: true,
+      isActive: true,
+      permissions: { select: { permission: { select: { module: true, action: true } } } },
+    },
+  });
+  if (!role || (role.firmId && role.firmId !== user.firmId)) return [];
 
-  const perms = user?.roleRef?.permissions?.map((rp) => rp.permission) ?? [];
-  if (perms.length > 0) {
-    return perms.map((p) => `${p.module}:${p.action}` as PermissionKey);
-  }
+  const settings = user.firmId ? await prisma.firmRoleSettings.findUnique({
+    where: { firmId_roleId: { firmId: user.firmId, roleId: role.id } },
+    select: { isActive: true, permissionIds: true },
+  }) : null;
+  if (!(settings?.isActive ?? role.isActive)) return [];
 
-  return permissionsForRoleName(roleName);
+  const permissions = Array.isArray(settings?.permissionIds)
+    ? await prisma.permission.findMany({
+        where: { id: { in: settings.permissionIds.filter((id): id is string => typeof id === 'string') } },
+        select: { module: true, action: true },
+      })
+    : role.permissions.map(({ permission }) => permission);
+  return permissions.map(({ module, action }) => `${module}:${action}` as PermissionKey);
 }
 
 export function hasPermissionKey(

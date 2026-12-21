@@ -129,7 +129,11 @@ export async function checkWorkflowGating(
     if (toCode === 'FILED') {
       if (!eng.udin) blockers.push('UDIN is mandatory before filing.');
       const partnerSignoff = await prisma.signOff.findFirst({
-        where: { engagementId, type: 'Partner', status: 'Approved' },
+        where: {
+          engagementId, type: 'Partner', status: 'Approved',
+          user: { role: 'Partner', isActive: true },
+          ...(eng.partnerInChargeId ? { userId: eng.partnerInChargeId } : {}),
+        },
       });
       if (!partnerSignoff) blockers.push('Partner sign-off is required before filing.');
     }

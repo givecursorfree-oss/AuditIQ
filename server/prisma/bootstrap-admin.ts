@@ -3,7 +3,7 @@
  * Does NOT wipe data. Safe to re-run.
  *
  *   BOOTSTRAP_ADMIN_EMAIL=admin@mkdandeker.com \
- *   BOOTSTRAP_ADMIN_PASSWORD='Admin@123' \
+ *   BOOTSTRAP_ADMIN_PASSWORD='<unique password>' \
  *   npx tsx prisma/bootstrap-admin.ts
  */
 import 'dotenv/config';
@@ -13,12 +13,12 @@ import bcrypt from 'bcryptjs';
 const prisma = new PrismaClient();
 
 const EMAIL = (process.env.BOOTSTRAP_ADMIN_EMAIL || 'admin@mkdandeker.com').trim().toLowerCase();
-const PASSWORD = process.env.BOOTSTRAP_ADMIN_PASSWORD || 'Admin@123';
+const PASSWORD = process.env.BOOTSTRAP_ADMIN_PASSWORD;
 const FIRM_NAME = process.env.BOOTSTRAP_FIRM_NAME || 'M.K. Dandeker & Co LLP';
 
 async function main() {
-  if (PASSWORD.length < 8) {
-    throw new Error('BOOTSTRAP_ADMIN_PASSWORD must be at least 8 characters');
+  if (!PASSWORD || PASSWORD.length < 12) {
+    throw new Error('BOOTSTRAP_ADMIN_PASSWORD must be set to at least 12 characters');
   }
 
   let firm = await prisma.firm.findFirst({ orderBy: { createdAt: 'asc' } });

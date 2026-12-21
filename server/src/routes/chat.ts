@@ -787,7 +787,16 @@ router.post('/engagement-room', async (req: AuthRequest, res: Response): Promise
       include: roomInclude,
     });
     if (existing) {
-      res.json(await formatChatRoom(existing as RoomWithParticipants, req.user!.id));
+      const userId = req.user!.id;
+      await prisma.chatParticipant.createMany({
+        data: [{ roomId: existing.id, userId }],
+        skipDuplicates: true,
+      });
+      const room = await prisma.chatRoom.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: roomInclude,
+      });
+      res.json(await formatChatRoom(room as RoomWithParticipants, userId));
       return;
     }
 

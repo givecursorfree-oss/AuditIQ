@@ -1,10 +1,12 @@
 import { Router, Response } from 'express';
 import fs from 'fs';
+import path from 'node:path';
+import { getEnv } from '../lib/env.js';
 import { z } from 'zod';
 import { prisma } from '../index.js';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth.js';
 import { generateEngagementLetterPdf } from '../lib/engagementLetterPdf.js';
-import { provisionClientFolders } from '../lib/folderProvisioner.js';
+import { FINANCIAL_YEAR_PATTERN, isWithinDirectory, provisionClientFolders } from '../lib/folderProvisioner.js';
 import { generateSuggestedTasks, generateDataChecklist } from '../lib/suggestedTasks.js';
 import { notifyClientPortalUsers } from '../lib/clientScope.js';
 import { engagementAccessWhereForUser, requireEngagementAccess, getEngagementTeamMemberIds } from '../lib/engagementAccess.js';
@@ -25,7 +27,7 @@ router.use(authenticate);
 const engagementSchema = z.object({
   title: z.string().min(1),
   type: z.enum(['Statutory', 'Tax (44AB)', 'GST', 'Internal', 'Special']),
-  financialYear: z.string().min(1),
+  financialYear: z.string().trim().regex(FINANCIAL_YEAR_PATTERN),
   clientId: z.string().uuid(),
   scope: z.string().optional(),
   scopeIncluded: z.string().optional(),
@@ -96,7 +98,7 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
         where,
         skip,
         take: Number(query.limit),
-        orderBy: { updatedAt: 'desc' },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
         include: {
           client: { select: { id: true, name: true, cin: true, turnover: true } },
           members: { include: { user: { select: { id: true, firstName: true, lastName: true, initials: true, role: true } } } },
@@ -869,11 +871,16 @@ router.get('/:id/engagement-letter/download', async (req: AuthRequest, res: Resp
       select: { elStoragePath: true, title: true },
     });
     if (!eng || !eng.elStoragePath) { res.status(404).json({ error: 'No Engagement Letter generated yet' }); return; }
-    if (!fs.existsSync(eng.elStoragePath)) {
+    const [letterPath, clientRoot, signedLetterRoot] = await Promise.all([
+      fs.promises.realpath(eng.elStoragePath).catch(() => null),
+      fs.promises.realpath(getEnv().CLIENT_STORAGE_ROOT).catch(() => null),
+      fs.promises.realpath(path.resolve('uploads', 'engagement-letters')).catch(() => null),
+    ]);
+    if (!letterPath || ![clientRoot, signedLetterRoot].some((root) => root && isWithinDirectory(root, letterPath))) {
       res.status(404).json({ error: 'EL file missing on disk; please regenerate' });
       return;
     }
-    res.download(eng.elStoragePath, `EL-${eng.title.replace(/[^a-zA-Z0-9]/g, '-')}.pdf`);
+    res.download(letterPath, `EL-${eng.title.replace(/[^a-zA-Z0-9]/g, '-')}.pdf`);
   } catch (err) {
     logger.error('EL download error', { error: (err as Error).message });
     res.status(500).json({ error: 'Failed to download EL' });

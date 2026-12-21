@@ -1,7 +1,7 @@
+import { getUserPermissionKeys, hasPermissionKey } from '../lib/permissions.js';
 import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { verifyAccessToken } from '../lib/sessionCookies.js';
 import prisma from '../lib/prisma.js';
-import { getEnv } from '../lib/env.js';
 import logger from '../lib/logger.js';
 
 export interface AuthRequest extends Request {
@@ -33,7 +33,7 @@ export async function authenticate(
   }
 
   try {
-    const payload = jwt.verify(token, getEnv().JWT_SECRET) as NonNullable<AuthRequest['user']>;
+    const payload = verifyAccessToken(token);
     const user = await prisma.user.findUnique({
       where: { id: payload.id },
       select: {
@@ -116,26 +116,8 @@ export function requirePermission(module: string, action: string) {
         return;
       }
 
-      // Check user's role permissions from database
-      const user = await prisma.user.findUnique({
-        where: { id: req.user.id },
-        select: {
-          roleRef: {
-            select: {
-              permissions: {
-                select: {
-                  permission: { select: { module: true, action: true } },
-                },
-              },
-            },
-          },
-        },
-      });
-
-      const permissions = user?.roleRef?.permissions?.map((rp) => rp.permission) || [];
-      const hasPermission = permissions.some(
-        (p) => p.module === module && p.action === action
-      );
+      const permissions = await getUserPermissionKeys(req.user.id, req.user.role);
+      const hasPermission = hasPermissionKey(permissions, module, action);
 
       if (!hasPermission) {
         res.status(403).json({ error: 'Insufficient permissions' });

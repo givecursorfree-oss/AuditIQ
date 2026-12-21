@@ -23,3 +23,19 @@ it.each([200, 400])('omits email action query data for HTTP %s', (statusCode) =>
     url: '/api/leave-mail/action',
   }));
 });
+
+it.each(['access', 'info'])('redacts share bearer values from %s paths', (route) => {
+  const req = {
+    method: 'GET',
+    originalUrl: '/api/document-shares/' + route + '/opaque-value',
+    get: () => undefined,
+  } as unknown as Request;
+  const res = Object.assign(new EventEmitter(), { statusCode: 200 });
+
+  requestLogger(req, res as unknown as Response, vi.fn());
+  res.emit('finish');
+
+  expect(info).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({
+    url: '/api/document-shares/' + route + '/[redacted]',
+  }));
+});

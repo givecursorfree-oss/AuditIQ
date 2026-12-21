@@ -1,11 +1,11 @@
 import { Router, Response } from 'express';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth.js';
-import { queuePendingDocumentIndexing } from '../lib/documentIndexer.js';
+import { reindexFirmDocuments } from '../lib/documentIndexer.js';
 import prisma from '../lib/prisma.js';
 import logger from '../lib/logger.js';
 import { buildDocumentAccessWhere, getAccessibleEngagementIds } from '../lib/documentAccess.js';
 import { searchDocuments as typesenseSearch } from '../lib/typesense.js';
-import { getSearchServicesStatus } from '../lib/searchServices.js';
+import { getFirmSearchServicesStatus, getSearchServicesStatus } from '../lib/searchServices.js';
 import { documentListSelect } from './documents.js';
 
 const router = Router();
@@ -103,7 +103,7 @@ router.get('/documents', async (req: AuthRequest, res: Response): Promise<void> 
       engagementIds = [engagementFilter];
     }
 
-    const services = await getSearchServicesStatus();
+    const services = await getFirmSearchServicesStatus(firmId);
     const mysqlWhere = buildMysqlSearchWhere(firmId, engagementIds, user.id, q);
 
     const [mysqlDocs, tsHits] = await Promise.all([
@@ -172,8 +172,8 @@ router.get('/documents', async (req: AuthRequest, res: Response): Promise<void> 
 
 // GET /api/search/status — authenticated search stack diagnostics
 router.get('/status', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
-  const services = await getSearchServicesStatus();
   const firmId = req.user!.firmId ?? undefined;
+  const services = firmId ? await getFirmSearchServicesStatus(firmId) : await getSearchServicesStatus();
   const pending = await prisma.document.count({
     where: {
       firmId,
@@ -190,7 +190,7 @@ router.get('/status', authenticate, async (req: AuthRequest, res: Response): Pro
   });
 });
 
-// POST /api/search/reindex — queue pending documents for Tika + Typesense (Partner/Admin)
+// POST /api/search/reindex — rebuild the firm index, including MySQL-only documents
 router.post(
   '/reindex',
   authenticate,
@@ -201,7 +201,7 @@ router.post(
       res.status(403).json({ error: 'Firm context required' });
       return;
     }
-    const queued = await queuePendingDocumentIndexing(500, firmId);
+    const queued = await reindexFirmDocuments(firmId);
     res.json({ queued, message: 'Documents queued for indexing' });
   }
 );

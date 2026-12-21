@@ -5,6 +5,7 @@ import { prisma } from '../index.js';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
 import { normalizeEmail } from '../lib/emailNormalize.js';
+import type { Prisma } from '@prisma/client';
 import { optionalString, optionalEmail } from '../lib/zodHelpers.js';
 
 const router = Router();
@@ -15,6 +16,66 @@ router.use(authenticate);
 // ─── ROLES ───
 
 const EMPLOYEE_ROLE_NAMES = ['Staff', 'Intern', 'Manager', 'HR', 'Accounts', 'Partner', 'Admin'] as const;
+
+const SHARED_ROLE_NAMES = [...EMPLOYEE_ROLE_NAMES, 'Client'];
+
+function rolesForFirm(firmId: string): Prisma.RoleWhereInput {
+  return {
+    OR: [
+      { firmId },
+      { firmId: null, OR: [
+        { isSystem: true },
+        { name: { in: SHARED_ROLE_NAMES } },
+        { users: { some: { firmId } } },
+      ] },
+    ],
+  };
+}
+
+function roleDetails(firmId: string) {
+  return {
+    permissions: { include: { permission: true } },
+    firmSettings: { where: { firmId } },
+    _count: { select: { users: { where: { firmId } } } },
+  } satisfies Prisma.RoleInclude;
+}
+
+async function listFirmRoles(firmId: string, id?: string) {
+  const roles = await prisma.role.findMany({
+    where: { ...rolesForFirm(firmId), id },
+    include: roleDetails(firmId),
+    orderBy: { name: 'asc' },
+  });
+  const permissionIds = [...new Set(roles.flatMap(({ firmSettings: [settings] }) =>
+    Array.isArray(settings?.permissionIds) ? settings.permissionIds.filter((value): value is string => typeof value === 'string') : []
+  ))];
+  const permissions = permissionIds.length ? await prisma.permission.findMany({ where: { id: { in: permissionIds } } }) : [];
+
+  return roles.map(({ firmSettings: [settings], ...role }) => {
+    const effectivePermissions = Array.isArray(settings?.permissionIds)
+      ? permissions.filter(({ id }) => (settings.permissionIds as string[]).includes(id))
+      : role.permissions.map(({ permission }) => permission);
+    return {
+      id: role.id,
+      name: role.name,
+      description: settings?.description ?? role.description,
+      isSystem: role.firmId === null || role.isSystem,
+      isActive: settings?.isActive ?? role.isActive,
+      userCount: role._count.users,
+      permissions: effectivePermissions,
+      createdAt: role.createdAt,
+    };
+  });
+}
+
+async function findAssignableRole(id: string, firmId: string) {
+  const role = await prisma.role.findUnique({
+    where: { id, AND: rolesForFirm(firmId) },
+    include: { firmSettings: { where: { firmId }, select: { isActive: true } } },
+  });
+  if (!role || !(role.firmSettings[0]?.isActive ?? role.isActive)) return null;
+  return role;
+}
 
 /** Role rows the Add employee list needs. Missing rows leave the dropdown empty. */
 async function ensureEmployeeRoles(): Promise<void> {
@@ -32,32 +93,13 @@ async function ensureEmployeeRoles(): Promise<void> {
 // GET /api/admin/roles — List all roles with permission counts
 router.get('/roles', authorize('Partner', 'Admin', 'HR'), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const firmId = req.user!.firmId;
+    if (!firmId) {
+      res.status(400).json({ error: 'Your account is not linked to a firm' });
+      return;
+    }
     await ensureEmployeeRoles();
-    const roles = await prisma.role.findMany({
-      include: {
-        permissions: {
-          include: { permission: true },
-        },
-        _count: { select: { users: true } },
-      },
-      orderBy: { name: 'asc' },
-    });
-
-    const result = roles.map((r) => ({
-      id: r.id,
-      name: r.name,
-      description: r.description,
-      isSystem: r.isSystem,
-      isActive: r.isActive,
-      userCount: r._count.users,
-      permissions: r.permissions.map((rp) => ({
-        id: rp.permission.id,
-        module: rp.permission.module,
-        action: rp.permission.action,
-        description: rp.permission.description,
-      })),
-      createdAt: r.createdAt,
-    }));
+    const result = await listFirmRoles(firmId);
 
     // HR may assign Partner when adding staff; Admin stays Partner/Admin-only
     const hidden = req.user!.role === 'HR' ? ['Admin', 'Client'] : [];
@@ -77,7 +119,16 @@ const createRoleSchema = z.object({
 
 router.post('/roles', authorize('Partner', 'Admin'), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const firmId = req.user!.firmId;
+    if (!firmId) {
+      res.status(400).json({ error: 'Your account is not linked to a firm' });
+      return;
+    }
     const data = createRoleSchema.parse(req.body);
+    if (SHARED_ROLE_NAMES.some((name) => name.toLowerCase() === data.name.toLowerCase())) {
+      res.status(409).json({ error: 'Role name already exists' });
+      return;
+    }
 
     const existing = await prisma.role.findUnique({ where: { name: data.name } });
     if (existing) {
@@ -88,6 +139,7 @@ router.post('/roles', authorize('Partner', 'Admin'), async (req: AuthRequest, re
     const role = await prisma.role.create({
       data: {
         name: data.name,
+        firmId,
         description: data.description,
         permissions: data.permissionIds?.length
           ? {
@@ -131,6 +183,10 @@ router.post('/roles', authorize('Partner', 'Admin'), async (req: AuthRequest, re
       res.status(400).json({ error: 'Validation failed', details: err.errors });
       return;
     }
+    if ((err as { code?: string }).code === 'P2002') {
+      res.status(409).json({ error: 'Role name already exists' });
+      return;
+    }
     logger.error('Create role error:', err);
     res.status(500).json({ error: 'Failed to create role' });
   }
@@ -154,83 +210,55 @@ router.put('/roles/:id', authorize('Partner', 'Admin'), async (req: AuthRequest,
     const data = updateRoleSchema.parse(req.body);
     const { id } = req.params;
 
-    const existing = await prisma.role.findUnique({ where: { id } });
+    const existing = await prisma.role.findFirst({ where: { id, ...rolesForFirm(firmId) } });
     if (!existing) {
       res.status(404).json({ error: 'Role not found' });
       return;
     }
-
-    // System roles: allow permission toggles; do not rename (JWT / hierarchy depend on name).
-    if (existing.isSystem && data.name && data.name !== existing.name) {
-      res.status(400).json({ error: 'System role names cannot be renamed' });
+    const newName = data.name !== existing.name ? data.name : undefined;
+    if (newName && (existing.firmId !== firmId || existing.isSystem)) {
+      res.status(400).json({ error: 'Shared role names cannot be renamed' });
       return;
     }
-
-    // Roles are global. Partners/Admins may update permissions for their firm operations.
-    // Only block rename of a custom role that is still assigned outside this firm.
-    if (data.name && data.name !== existing.name && !existing.isSystem) {
-      const crossFirmUser = await prisma.user.findFirst({
-        where: {
-          roleId: id,
-          OR: [{ firmId: null }, { firmId: { not: firmId } }],
-        },
-        select: { id: true },
+    if (newName && SHARED_ROLE_NAMES.some((name) => name.toLowerCase() === newName.toLowerCase())) {
+      res.status(409).json({ error: 'Role name already exists' });
+      return;
+    }
+    const permissionIds = data.permissionIds && [...new Set(data.permissionIds)];
+    if (permissionIds?.length && await prisma.permission.count({ where: { id: { in: permissionIds } } }) !== permissionIds.length) {
+      res.status(400).json({ error: 'Invalid permission ID' });
+      return;
+    }
+    const settings = { description: data.description, isActive: data.isActive, permissionIds };
+    await prisma.$transaction(async (tx) => {
+      if (newName) {
+        await tx.role.update({ where: { id, firmId }, data: { name: newName } });
+        await tx.user.updateMany({ where: { roleId: id, firmId }, data: { role: newName } });
+      }
+      await tx.firmRoleSettings.upsert({
+        where: { firmId_roleId: { firmId, roleId: id } },
+        create: { firmId, roleId: id, ...settings },
+        update: settings,
       });
-      if (crossFirmUser) {
-        res.status(403).json({ error: 'Role is shared across firms and cannot be renamed' });
-        return;
-      }
-    }
-
-    // If permissionIds provided, replace all permissions
-    if (data.permissionIds !== undefined) {
-      await prisma.rolePermission.deleteMany({ where: { roleId: id } });
-      if (data.permissionIds.length > 0) {
-        await prisma.rolePermission.createMany({
-          data: data.permissionIds.map((pid) => ({ roleId: id, permissionId: pid })),
-        });
-      }
-    }
-
-    const role = await prisma.role.update({
-      where: { id },
-      data: {
-        name: existing.isSystem ? existing.name : data.name,
-        description: data.description,
-        isActive: data.isActive,
-      },
-      include: {
-        permissions: { include: { permission: true } },
-        _count: { select: { users: true } },
-      },
+      await tx.auditLog.create({
+        data: {
+          action: 'UPDATE_ROLE',
+          entity: 'Role',
+          entityId: id,
+          details: JSON.stringify({ changes: data }),
+          userId: req.user!.id,
+        },
+      });
     });
-
-    await prisma.auditLog.create({
-      data: {
-        action: 'UPDATE_ROLE',
-        entity: 'Role',
-        entityId: role.id,
-        details: JSON.stringify({ changes: data }),
-        userId: req.user!.id,
-      },
-    });
-
-    res.json({
-      id: role.id,
-      name: role.name,
-      description: role.description,
-      isSystem: role.isSystem,
-      isActive: role.isActive,
-      userCount: role._count.users,
-      permissions: role.permissions.map((rp) => ({
-        id: rp.permission.id,
-        module: rp.permission.module,
-        action: rp.permission.action,
-      })),
-    });
+    const [role] = await listFirmRoles(firmId, id);
+    res.json(role);
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed', details: err.errors });
+      return;
+    }
+    if ((err as { code?: string }).code === 'P2002') {
+      res.status(409).json({ error: 'Role name already exists' });
       return;
     }
     logger.error('Update role error:', err);
@@ -249,7 +277,7 @@ router.delete('/roles/:id', authorize('Partner', 'Admin'), async (req: AuthReque
     const { id } = req.params;
 
     const role = await prisma.role.findUnique({
-      where: { id },
+      where: { id, firmId },
       include: { _count: { select: { users: true } } },
     });
 
@@ -263,25 +291,12 @@ router.delete('/roles/:id', authorize('Partner', 'Admin'), async (req: AuthReque
       return;
     }
 
-    // Role table is global (no firmId): block mutations on roles used by other tenants
-    const crossFirmUser = await prisma.user.findFirst({
-      where: {
-        roleId: id,
-        OR: [{ firmId: null }, { firmId: { not: firmId } }],
-      },
-      select: { id: true },
-    });
-    if (crossFirmUser) {
-      res.status(403).json({ error: 'Role is shared across firms and cannot be modified' });
-      return;
-    }
-
     if (role._count.users > 0) {
       res.status(409).json({ error: 'Cannot delete role with assigned users. Reassign users first.' });
       return;
     }
 
-    await prisma.role.delete({ where: { id } });
+    await prisma.role.delete({ where: { id, firmId } });
 
     await prisma.auditLog.create({
       data: {
@@ -384,7 +399,7 @@ router.put('/users/:id', authorize('Partner', 'Admin', 'HR'), async (req: AuthRe
     // If roleId changes, also update the legacy role string
     let legacyRole: string | undefined;
     if (data.roleId) {
-      const role = await prisma.role.findUnique({ where: { id: data.roleId } });
+      const role = await findAssignableRole(data.roleId, firmId);
       if (!role) {
         res.status(400).json({ error: 'Invalid role ID' });
         return;
@@ -495,6 +510,11 @@ const createUserSchema = z.object({
 
 router.post('/users', authorize('Partner', 'Admin', 'HR'), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const firmId = req.user!.firmId;
+    if (!firmId) {
+      res.status(400).json({ error: 'Your account is not linked to a firm' });
+      return;
+    }
     const data = createUserSchema.parse(req.body);
     const email = normalizeEmail(data.email);
 
@@ -504,7 +524,7 @@ router.post('/users', authorize('Partner', 'Admin', 'HR'), async (req: AuthReque
       return;
     }
 
-    const role = await prisma.role.findUnique({ where: { id: data.roleId } });
+    const role = await findAssignableRole(data.roleId, firmId);
     if (!role) {
       res.status(400).json({ error: 'Invalid role ID' });
       return;

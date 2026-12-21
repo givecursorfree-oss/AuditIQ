@@ -1,6 +1,5 @@
 /**
  * Import MKD staff from Employees list.xlsx (embedded roster).
- * Safe to re-run: upserts by email; refreshes password when MKD_IMPORT_UPDATE_PASSWORD=true (default).
  *
  * Local:
  *   cd server && node scripts/import-mkd-employees.mjs
@@ -8,17 +7,14 @@
  * Production (inside API container after git pull + rebuild):
  *   docker compose -f docker-compose.api.yml --env-file .env.api exec -T server node scripts/import-mkd-employees.mjs
  *
- * Env:
- *   MKD_IMPORT_PASSWORD=Welcome@MKD2026   (default)
- *   MKD_IMPORT_UPDATE_PASSWORD=false      skip password reset on existing users
+ * New users enroll through password reset. Existing accounts retain their credentials.
  */
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 
 const prisma = new PrismaClient();
 
-const PASSWORD = process.env.MKD_IMPORT_PASSWORD || 'Welcome@MKD2026';
-const UPDATE_PASSWORD = process.env.MKD_IMPORT_UPDATE_PASSWORD !== 'false';
 const FIRM_NAME = process.env.BOOTSTRAP_FIRM_NAME || 'M.K. Dandeker & Co LLP';
 
 /** Matches MKD_HIERARCHY in src/lib/workflowCatalog.ts */
@@ -123,7 +119,6 @@ async function ensureHierarchy() {
 }
 
 async function main() {
-  if (PASSWORD.length < 8) throw new Error('MKD_IMPORT_PASSWORD must be at least 8 characters');
 
   let firm = await prisma.firm.findFirst({ orderBy: { createdAt: 'asc' } });
   if (!firm) {
@@ -136,11 +131,9 @@ async function main() {
   const hierarchyByCode = await ensureHierarchy();
   const roles = await prisma.role.findMany({ select: { id: true, name: true } });
   const roleByName = Object.fromEntries(roles.map((r) => [r.name, r.id]));
-  const passwordHash = await bcrypt.hash(PASSWORD, 12);
 
   let created = 0;
   let updated = 0;
-  const samples = [];
 
   for (const row of STAFF) {
     const email = row.email.trim().toLowerCase();
@@ -173,27 +166,21 @@ async function main() {
         where: { id: existing.id },
         data: {
           ...base,
-          ...(UPDATE_PASSWORD ? { passwordHash } : {}),
         },
       });
       updated += 1;
-      if (samples.length < 6) samples.push({ email, role: row.systemRole, action: 'updated' });
     } else {
+      const passwordHash = await bcrypt.hash(randomBytes(32).toString('base64url'), 12);
       await prisma.user.create({
-        data: { email, passwordHash, ...base },
+        data: { email, passwordHash, ...base, mustChangePassword: true },
       });
       created += 1;
-      if (samples.length < 6) samples.push({ email, role: row.systemRole, action: 'created' });
     }
     if (row.note) console.log(`  note: ${row.name} — ${row.note}`);
   }
 
   console.log(`\nDone: ${created} created, ${updated} updated (${STAFF.length} in roster).`);
-  console.log(`Temp password for all imported/updated users: ${PASSWORD}`);
-  console.log('\nSample logins:');
-  for (const s of samples) {
-    console.log(`  ${s.role.padEnd(8)} ${s.email} (${s.action})`);
-  }
+  console.log('New accounts must enroll through the password reset flow.');
   console.log('\nOptional: node scripts/repair-role-permissions.mjs');
 }
 

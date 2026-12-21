@@ -58,15 +58,15 @@ function receiptMimeType(file: Express.Multer.File): string {
 
 const claimInclude = {
   staff: { select: { id: true, firstName: true, lastName: true, email: true } },
-  expensePayer: { select: { id: true, firstName: true, lastName: true } },
-  visitedBy: { select: { id: true, firstName: true, lastName: true } },
-  client: { select: { id: true, name: true } },
+  expensePayer: { select: { id: true, firstName: true, lastName: true, firmId: true } },
+  visitedBy: { select: { id: true, firstName: true, lastName: true, firmId: true } },
+  client: { select: { id: true, name: true, firmId: true } },
   receipts: { select: { id: true, fileName: true, mimeType: true, uploadedAt: true } },
   managerReviewedBy: { select: { firstName: true, lastName: true } },
   participants: {
     include: {
       user: { select: { id: true, firstName: true, lastName: true } },
-      client: { select: { id: true, name: true } },
+      client: { select: { id: true, name: true, firmId: true } },
       manager: { select: { id: true, firstName: true, lastName: true } },
     },
   },
@@ -85,11 +85,26 @@ const engagementPick = {
   type: true,
 } as const;
 
+function scopedReference<T extends { firmId: string | null }>(record: T | null | undefined, firmId: string) {
+  if (!record || record.firmId !== firmId) return null;
+  const { firmId: _firmId, ...fields } = record;
+  return fields;
+}
+
 /** Load engagement titles without a join, so a removed engagement does not fail the claim read. */
 async function hydrateEngagements<
   T extends {
     engagementId: string | null;
-    participants?: Array<{ engagementId: string | null }>;
+    firmId: string;
+    client?: { id: string; name: string; firmId: string | null } | null;
+    expensePayer?: { id: string; firstName: string; lastName: string; firmId: string | null } | null;
+    visitedBy?: { id: string; firstName: string; lastName: string; firmId: string | null } | null;
+    participants?: Array<{
+      userId: string;
+      managerId: string | null;
+      engagementId: string | null;
+      client?: { id: string; name: string; firmId: string | null } | null;
+    }>;
   },
 >(rows: T[]) {
   const ids = [
@@ -100,15 +115,22 @@ async function hydrateEngagements<
     ),
   ];
   const found = ids.length
-    ? await prisma.engagement.findMany({ where: { id: { in: ids } }, select: engagementPick })
+    ? await prisma.engagement.findMany({
+        where: { id: { in: ids }, firmId: { in: [...new Set(rows.map((row) => row.firmId))] } },
+        select: { ...engagementPick, firmId: true },
+      })
     : [];
   const byId = new Map(found.map((row) => [row.id, row]));
   return rows.map((row) => ({
     ...row,
-    engagement: row.engagementId ? (byId.get(row.engagementId) ?? null) : null,
+    engagement: scopedReference(row.engagementId ? byId.get(row.engagementId) : null, row.firmId),
+    client: scopedReference(row.client, row.firmId),
+    visitedBy: scopedReference(row.visitedBy, row.firmId),
+    expensePayer: scopedReference(row.expensePayer, row.firmId),
     participants: (row.participants ?? []).map((p) => ({
       ...p,
-      engagement: p.engagementId ? (byId.get(p.engagementId) ?? null) : null,
+      engagement: scopedReference(p.engagementId ? byId.get(p.engagementId) : null, row.firmId),
+      client: scopedReference(p.client, row.firmId),
     })),
   }));
 }
@@ -122,6 +144,69 @@ function stripOcrForEmployee<T extends { ocrDetectedAmount?: unknown; ocrStatus?
   if (['Partner', 'Admin', 'Manager', 'Accounts'].includes(role)) return claim;
   const { ocrDetectedAmount: _a, ocrStatus: _s, ...rest } = claim as T & Record<string, unknown>;
   return rest as T;
+}
+
+type ClaimParties = {
+  staffId: string;
+  expensePayerId: string | null;
+  visitedById: string | null;
+  participants: Array<{ userId: string; managerId?: string | null; engagementId?: string | null }>;
+};
+
+function hasClaimConflict(claim: ClaimParties, actor: NonNullable<AuthRequest['user']>): boolean {
+  const beneficiaries = new Set([
+    claim.staffId, claim.expensePayerId, claim.visitedById, ...claim.participants.map((p) => p.userId),
+  ].filter(Boolean));
+  const allowedSelf = actor.role === 'Manager' && getEnv().EXPENSE_SELF_APPROVER_ID === actor.id &&
+    beneficiaries.size === 1;
+  return beneficiaries.has(actor.id) && !allowedSelf;
+}
+
+async function hasCurrentApprovalScope(
+  claim: ClaimParties & { firmId: string },
+  actor: NonNullable<AuthRequest['user']>
+): Promise<boolean> {
+  const assigned = claim.participants.filter((participant) => participant.managerId === actor.id);
+  if (!assigned.length || hasClaimConflict(claim, actor)) return false;
+
+  const engagementIds = assigned.map((participant) => participant.engagementId)
+    .filter((id): id is string => Boolean(id));
+  const [reports, engagements] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: assigned.map((participant) => participant.userId) }, firmId: claim.firmId, reportsToId: actor.id },
+      select: { id: true },
+    }),
+    prisma.engagement.findMany({
+      where: {
+        id: { in: engagementIds },
+        firmId: claim.firmId,
+        OR: [{ managerId: actor.id }, { partnerInChargeId: actor.id }],
+      },
+      select: { id: true },
+    }),
+  ]);
+  const reportIds = new Set(reports.map(({ id }) => id));
+  const assignedEngagementIds = new Set(engagements.map(({ id }) => id));
+  return assigned.every((participant) =>
+    reportIds.has(participant.userId) ||
+    (participant.engagementId && assignedEngagementIds.has(participant.engagementId)) ||
+    (participant.userId === actor.id && actor.role === 'Manager' && getEnv().EXPENSE_SELF_APPROVER_ID === actor.id)
+  );
+}
+
+async function canViewClaimEvidence(
+  claim: ClaimParties & { firmId: string; managerApprovals: Array<{ managerId: string }> },
+  actor: NonNullable<AuthRequest['user']>
+): Promise<boolean> {
+  if (hasClaimConflict(claim, actor)) return false;
+  if (actor.role === 'Admin') return true;
+  return ['Manager', 'Partner'].includes(actor.role) &&
+    claim.managerApprovals.some((approval) => approval.managerId === actor.id) &&
+    await hasCurrentApprovalScope(claim, actor);
+}
+
+function claimWithoutAttendance<T extends { policyFlags: Prisma.JsonValue }>(claim: T): T {
+  return { ...claim, policyFlags: null };
 }
 
 async function findFirmClaim(req: AuthRequest, id: string) {
@@ -404,13 +489,6 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
 
     const visitedById = body.claimType === 'travel' ? body.visitedById?.trim() || undefined : undefined;
 
-    // Each person covered names their own Manager/Partner. That person approves their share.
-    const missingManager = participantRows.some((p) => !p.managerId);
-    if (missingManager) {
-      res.status(400).json({ error: 'Manager/Partner is required for each person covered' });
-      return;
-    }
-
     const firm = await prisma.firm.findFirst({
       where: { id: req.user!.firmId! },
       select: { expenseSubmissionWindowDays: true },
@@ -440,62 +518,63 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
       return;
     }
 
-    for (const p of participantRows) {
-      const user = await prisma.user.findFirst({
-        where: { id: p.userId, firmId: req.user!.firmId! },
-        select: { id: true },
+    const actor = req.user!;
+    const firmId = actor.firmId!;
+    const payerId = body.expensePayerId ?? actor.id;
+    const headerEng = body.engagementId ?? participantRows[0]?.engagementId;
+    const headerClient = body.clientId ?? participantRows[0]?.clientId;
+    const parties = { staffId: actor.id, expensePayerId: payerId, visitedById: visitedById ?? null, participants: participantRows };
+
+    const userIds = [...new Set([actor.id, payerId, ...(visitedById ? [visitedById] : []), ...participantRows.map((p) => p.userId)])];
+    const engagementIds = [...new Set([headerEng, ...participantRows.map((p) => p.engagementId)].filter((id): id is string => Boolean(id)))];
+    const clientIds = [...new Set([headerClient, ...participantRows.map((p) => p.clientId)].filter((id): id is string => Boolean(id)))];
+    const [users, engagements, clients, approvers] = await Promise.all([
+      prisma.user.findMany({
+        where: { id: { in: userIds }, firmId, isActive: true, role: { not: 'Client' } },
+        select: { id: true, reportsToId: true },
+      }),
+      prisma.engagement.findMany({
+        where: { id: { in: engagementIds }, firmId },
+        select: { id: true, clientId: true, managerId: true, partnerInChargeId: true },
+      }),
+      prisma.client.findMany({ where: { id: { in: clientIds }, firmId }, select: { id: true } }),
+      prisma.user.findMany({
+        where: { firmId, isActive: true, role: { in: ['Partner', 'Admin', 'Manager'] } },
+        select: { id: true, role: true },
+      }),
+    ]);
+    if (users.length !== userIds.length || engagements.length !== engagementIds.length || clients.length !== clientIds.length) {
+      res.status(400).json({ error: 'A claim reference is not available in your firm' });
+      return;
+    }
+    const engagementById = new Map(engagements.map((engagement) => [engagement.id, engagement]));
+    const userById = new Map(users.map((user) => [user.id, user]));
+    const approverById = new Map(approvers.map((approver) => [approver.id, approver]));
+    const pairs = [...participantRows, { engagementId: headerEng, clientId: headerClient }];
+    if (pairs.some(({ engagementId, clientId }) =>
+      engagementId && clientId && engagementById.get(engagementId)?.clientId !== clientId
+    )) {
+      res.status(400).json({ error: 'Engagement and client do not match' });
+      return;
+    }
+    for (const participant of participantRows) {
+      const engagement = participant.engagementId ? engagementById.get(participant.engagementId) : undefined;
+      const possible = [
+        userById.get(participant.userId)?.reportsToId,
+        engagement?.managerId,
+        engagement?.partnerInChargeId,
+        participant.userId === getEnv().EXPENSE_SELF_APPROVER_ID ? participant.userId : undefined,
+      ];
+      participant.managerId = possible.find((id): id is string => {
+        const candidate = id ? approverById.get(id) : undefined;
+        return Boolean(candidate && !hasClaimConflict(parties, { ...actor, ...candidate }));
       });
-      if (!user) {
-        res.status(400).json({ error: 'Participant not in firm' });
+      if (!participant.managerId) {
+        res.status(400).json({ error: 'No independent reporting or engagement approver is configured for a participant' });
         return;
-      }
-      if (p.managerId) {
-        const mgr = await prisma.user.findFirst({
-          where: {
-            id: p.managerId,
-            firmId: req.user!.firmId!,
-            isActive: true,
-            role: { in: ['Partner', 'Admin', 'Manager'] },
-          },
-          select: { id: true },
-        });
-        if (!mgr) {
-          res.status(400).json({ error: 'Manager/Partner must be an active Partner, Admin, or Manager' });
-          return;
-        }
-      }
-      if (p.engagementId && p.clientId) {
-        const eng = await prisma.engagement.findFirst({
-          where: { id: p.engagementId, firmId: req.user!.firmId!, clientId: p.clientId },
-        });
-        if (!eng) {
-          res.status(400).json({ error: 'Participant engagement/client mismatch' });
-          return;
-        }
-      }
-      if (p.clientId && !p.engagementId) {
-        const client = await prisma.client.findFirst({
-          where: { id: p.clientId, firmId: req.user!.firmId! },
-          select: { id: true },
-        });
-        if (!client) {
-          res.status(400).json({ error: 'Client not in firm' });
-          return;
-        }
       }
     }
 
-    const payerId = body.expensePayerId ?? req.user!.id;
-    const payerOk = await prisma.user.findFirst({
-      where: { id: payerId, firmId: req.user!.firmId! },
-      select: { id: true },
-    });
-    if (!payerOk) {
-      res.status(400).json({ error: 'Expense payer not in firm' });
-      return;
-    }
-    const headerEng = body.engagementId ?? participantRows[0]?.engagementId;
-    const headerClient = body.clientId ?? participantRows[0]?.clientId;
     const headerWork = body.workType ?? participantRows[0]?.workType ?? (body.claimType === 'travel' ? 'Travel' : 'Food');
 
     let policyFlags: Record<string, unknown> | undefined;
@@ -529,39 +608,40 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
       };
     }
 
-    const claim = await prisma.expenseClaim.create({
-      data: {
-        firmId: req.user!.firmId!,
-        staffId: req.user!.id,
-        expensePayerId: payerId,
-        claimType: body.claimType,
-        expenseDate,
-        amount: body.amount,
-        engagementId: headerEng,
-        clientId: headerClient,
-        workType: headerWork,
-        workTypeOther: body.workTypeOther ?? participantRows[0]?.workTypeOther,
-        description: body.description ?? participantRows.find((p) => p.notes)?.notes,
-        travelTime: body.travelTime,
-        jurisdiction: body.jurisdiction,
-        centreState: body.centreState,
-        location: body.location,
-        mapLink: body.mapLink,
-        visitedById,
-        period: body.period,
-        issue: body.issue,
-        replyFromDepartment: body.replyFromDepartment,
-        travelMode: body.travelMode,
-        policyFlags: policyFlags != null ? (policyFlags as Prisma.InputJsonValue) : undefined,
-        participantCount: participantRows.length,
-        claimStatus: 'pending_approval',
-        processingStatus: 'unprocessed',
-        ocrStatus: 'pending',
-      },
-      include: claimInclude,
+    const claim = await prisma.$transaction(async (tx) => {
+      const newClaim = await tx.expenseClaim.create({
+        data: {
+          firmId: req.user!.firmId!,
+          staffId: req.user!.id,
+          expensePayerId: payerId,
+          claimType: body.claimType,
+          expenseDate,
+          amount: body.amount,
+          engagementId: headerEng,
+          clientId: headerClient,
+          workType: headerWork,
+          workTypeOther: body.workTypeOther ?? participantRows[0]?.workTypeOther,
+          description: body.description ?? participantRows.find((p) => p.notes)?.notes,
+          travelTime: body.travelTime,
+          jurisdiction: body.jurisdiction,
+          centreState: body.centreState,
+          location: body.location,
+          mapLink: body.mapLink,
+          visitedById,
+          period: body.period,
+          issue: body.issue,
+          replyFromDepartment: body.replyFromDepartment,
+          travelMode: body.travelMode,
+          policyFlags: policyFlags != null ? (policyFlags as Prisma.InputJsonValue) : undefined,
+          participantCount: participantRows.length,
+          claimStatus: 'pending_approval',
+          processingStatus: 'unprocessed',
+          ocrStatus: 'pending',
+        },
+      });
+      await createParticipantsAndApprovals(newClaim.id, body.amount, participantRows, tx);
+      return newClaim;
     });
-
-    await createParticipantsAndApprovals(claim.id, body.amount, participantRows);
     await logClaimAudit(claim.id, 'submitted', req.user!.id, {
       claimType: body.claimType,
       amount: body.amount,
@@ -570,7 +650,7 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
 
     const full = await prisma.expenseClaim.findUnique({ where: { id: claim.id }, include: claimInclude });
     const [hydrated] = full ? await hydrateEngagements([full]) : [];
-    res.status(201).json(stripOcrForEmployee(hydrated!, req.user!.role));
+    res.status(201).json(stripOcrForEmployee(claimWithoutAttendance(hydrated!), req.user!.role));
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed', details: err.errors });
@@ -697,7 +777,7 @@ router.get('/mine', async (req: AuthRequest, res: Response): Promise<void> => {
     orderBy: { createdAt: 'desc' },
   });
   const hydrated = await hydrateEngagements(claims);
-  res.json({ claims: hydrated.map((c) => stripOcrForEmployee(c, req.user!.role)) });
+  res.json({ claims: hydrated.map((c) => stripOcrForEmployee(claimWithoutAttendance(c), req.user!.role)) });
 });
 
 /** DELETE /api/expense-claims/:id — submitter rollback when no receipts (orphan after failed upload) */
@@ -791,7 +871,8 @@ router.get('/pending', authorize('Partner', 'Admin', 'Manager'), async (req: Aut
     take: view === 'pending' ? undefined : 100,
   });
   const hydrated = await hydrateEngagements(claims);
-  const fresh = await Promise.all(hydrated.map((claim) => withFreshAppLogoff(claim)));
+  const fresh = await Promise.all(hydrated.map(async (claim) => await canViewClaimEvidence(claim, req.user!)
+    ? withFreshAppLogoff(claim) : claimWithoutAttendance(claim)));
   for (const claim of fresh) recheckBareIdentifierOcr(claim);
   res.json({ claims: fresh, status: view });
 });
@@ -807,7 +888,8 @@ router.get('/approved', authorize('Partner', 'Admin', 'Manager', 'Accounts'), as
     orderBy: { managerReviewedAt: 'asc' },
   });
   const hydrated = await hydrateEngagements(claims);
-  const fresh = await Promise.all(hydrated.map((claim) => withFreshAppLogoff(claim)));
+  const fresh = await Promise.all(hydrated.map(async (claim) => await canViewClaimEvidence(claim, req.user!)
+    ? withFreshAppLogoff(claim) : claimWithoutAttendance(claim)));
   for (const claim of fresh) recheckBareIdentifierOcr(claim);
   res.json({ claims: fresh });
 });
@@ -823,10 +905,16 @@ router.patch('/:id/approve', authorize('Partner', 'Admin', 'Manager'), async (re
     return;
   }
 
-  const own = await getOwnPendingApproval(existing.id, req.user!.id);
+  if (hasClaimConflict(existing, req.user!)) {
+    res.status(403).json({ error: 'This claim requires an independent approver' });
+    return;
+  }
+  const own = await hasCurrentApprovalScope(existing, req.user!)
+    ? await getOwnPendingApproval(existing.id, req.user!.id)
+    : null;
   if (own) {
-    await prisma.expenseClaimManagerApproval.update({
-      where: { id: own.id },
+    const decision = await prisma.expenseClaimManagerApproval.updateMany({
+      where: { id: own.id, status: 'pending' },
       data: {
         status: 'approved',
         approvedAmount: own.teamAmount,
@@ -834,6 +922,10 @@ router.patch('/:id/approve', authorize('Partner', 'Admin', 'Manager'), async (re
         reviewedAt: new Date(),
       },
     });
+    if (!decision.count) {
+      res.status(409).json({ error: 'This approval has already been decided' });
+      return;
+    }
     await recomputeClaimStatus(existing.id);
     await logClaimAudit(existing.id, 'approved', req.user!.id, { managerId: req.user!.id });
   } else if (req.user!.role === 'Admin') {
@@ -882,10 +974,16 @@ router.patch('/:id/reject', authorize('Partner', 'Admin', 'Manager'), async (req
     return;
   }
 
-  const own = await getOwnPendingApproval(existing.id, req.user!.id);
+  if (hasClaimConflict(existing, req.user!)) {
+    res.status(403).json({ error: 'This claim requires an independent approver' });
+    return;
+  }
+  const own = await hasCurrentApprovalScope(existing, req.user!)
+    ? await getOwnPendingApproval(existing.id, req.user!.id)
+    : null;
   if (own) {
-    await prisma.expenseClaimManagerApproval.update({
-      where: { id: own.id },
+    const decision = await prisma.expenseClaimManagerApproval.updateMany({
+      where: { id: own.id, status: 'pending' },
       data: {
         status: 'rejected',
         rejectReasonInternal: body.reason,
@@ -893,6 +991,10 @@ router.patch('/:id/reject', authorize('Partner', 'Admin', 'Manager'), async (req
         reviewedAt: new Date(),
       },
     });
+    if (!decision.count) {
+      res.status(409).json({ error: 'This approval has already been decided' });
+      return;
+    }
     await recomputeClaimStatus(existing.id);
   } else if (req.user!.role === 'Admin') {
     await prisma.expenseClaim.update({
@@ -930,15 +1032,21 @@ router.patch('/:id/partial-approve', authorize('Partner', 'Admin', 'Manager'), a
     return;
   }
 
-  const own = await getOwnPendingApproval(existing.id, req.user!.id);
+  if (hasClaimConflict(existing, req.user!)) {
+    res.status(403).json({ error: 'This claim requires an independent approver' });
+    return;
+  }
+  const own = await hasCurrentApprovalScope(existing, req.user!)
+    ? await getOwnPendingApproval(existing.id, req.user!.id)
+    : null;
   if (own) {
     const partialErr = validatePartialAmount(Number(own.teamAmount), body.approvedAmount);
     if (partialErr) {
       res.status(400).json({ error: partialErr });
       return;
     }
-    await prisma.expenseClaimManagerApproval.update({
-      where: { id: own.id },
+    const decision = await prisma.expenseClaimManagerApproval.updateMany({
+      where: { id: own.id, status: 'pending' },
       data: {
         status: 'partially_approved',
         approvedAmount: body.approvedAmount,
@@ -947,6 +1055,10 @@ router.patch('/:id/partial-approve', authorize('Partner', 'Admin', 'Manager'), a
         reviewedAt: new Date(),
       },
     });
+    if (!decision.count) {
+      res.status(409).json({ error: 'This approval has already been decided' });
+      return;
+    }
     await recomputeClaimStatus(existing.id);
     await logClaimAudit(existing.id, 'partially_approved', req.user!.id, {
       managerId: req.user!.id,
@@ -1095,7 +1207,8 @@ router.get('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
       res.status(403).json({ error: 'Forbidden' });
       return;
     }
-    const fresh = await withFreshAppLogoff(withEngagement);
+    const fresh = await canViewClaimEvidence(claim, req.user!)
+      ? await withFreshAppLogoff(withEngagement) : claimWithoutAttendance(withEngagement);
     if (isElevated) recheckBareIdentifierOcr(fresh);
     res.json(stripOcrForEmployee(fresh, role));
   } catch (err) {

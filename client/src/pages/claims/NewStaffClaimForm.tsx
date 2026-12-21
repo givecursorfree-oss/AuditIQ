@@ -25,14 +25,12 @@ import { ErrorBanner } from '@/components/layout/ErrorBanner';
 type StaffOption = { id: string; firstName: string; lastName: string };
 type EngOption = { id: string; title: string; client?: { id: string; name: string } | null };
 type ClientOption = { id: string; name: string };
-type ApproverOption = { id: string; firstName: string; lastName: string; role: string };
 
 type ParticipantForm = {
   userId: string;
   engagementId: string;
   clientId: string;
   workType: string;
-  managerId: string;
   notes: string;
 };
 
@@ -45,7 +43,6 @@ export function NewStaffClaimForm() {
   const [engagements, setEngagements] = useState<EngOption[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [clients, setClients] = useState<ClientOption[]>([]);
-  const [approvers, setApprovers] = useState<ApproverOption[]>([]);
   const [activities, setActivities] = useState<string[]>([]);
   const [form, setForm] = useState({
     expensePayerId: '',
@@ -67,7 +64,6 @@ export function NewStaffClaimForm() {
       engagementId: '',
       clientId: '',
       workType: type === 'travel' ? 'Travel' : '',
-      managerId: '',
       notes: '',
     },
   ]);
@@ -85,12 +81,11 @@ export function NewStaffClaimForm() {
       }),
       api.get<{ staff: StaffOption[] }>('/expense-claims/meta/staff').then((r) => setStaffList(r.data.staff)),
       api
-        .get<{ clients: ClientOption[]; approvers: ApproverOption[]; activityClassifications: string[] }>(
+        .get<{ clients: ClientOption[]; activityClassifications: string[] }>(
           '/expense-claims/meta/form-options'
         )
         .then((r) => {
           setClients(r.data.clients ?? []);
-          setApprovers(r.data.approvers ?? []);
           if (r.data.activityClassifications?.length) {
             setActivities(
               r.data.activityClassifications.filter((w) => (type === 'travel' ? true : w !== 'Travel'))
@@ -128,7 +123,6 @@ export function NewStaffClaimForm() {
         engagementId: '',
         clientId: '',
         workType: type === 'travel' ? 'Travel' : '',
-        managerId: '',
         notes: '',
       },
     ]);
@@ -164,10 +158,6 @@ export function NewStaffClaimForm() {
       await appAlert({ title: 'People required', message: 'Select at least one person covered.' });
       return;
     }
-    if (filled.some((p) => !p.managerId)) {
-      await appAlert({ title: 'Manager required', message: 'Select Manager/Partner for each person covered.' });
-      return;
-    }
 
     const amount = parseFloat(form.amount);
     const ok = await appConfirm({
@@ -186,7 +176,6 @@ export function NewStaffClaimForm() {
         engagementId: first.engagementId || undefined,
         clientId: first.clientId || undefined,
         workType: first.workType || (type === 'travel' ? 'Travel' : undefined),
-        managerId: first.managerId || undefined,
         expenseDate: form.expenseDate,
         description: first.notes || undefined,
         travelTime: type === 'travel' ? form.travelTime || undefined : undefined,
@@ -203,7 +192,6 @@ export function NewStaffClaimForm() {
           engagementId: p.engagementId || undefined,
           clientId: p.clientId || undefined,
           workType: p.workType || undefined,
-          managerId: p.managerId || undefined,
           notes: p.notes || undefined,
         })),
       });
@@ -236,8 +224,8 @@ export function NewStaffClaimForm() {
       <PanelCard>
         <form onSubmit={(e) => void submit(e)} className="space-y-4 max-w-xl">
           <div>
-            <Label>{type === 'travel' ? 'Travel Amount (INR)' : 'Amount (INR)'}</Label>
-            <Input
+            <Label htmlFor="claim-amount">{type === 'travel' ? 'Travel Amount (INR)' : 'Amount (INR)'}</Label>
+            <Input id="claim-amount"
               type="number"
               min="0.01"
               step="0.01"
@@ -257,8 +245,8 @@ export function NewStaffClaimForm() {
             <>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <Label>Date</Label>
-                  <Input
+                  <Label htmlFor="claim-date">Date</Label>
+                  <Input id="claim-date"
                     type="date"
                     value={form.expenseDate}
                     onChange={(e) => setForm({ ...form, expenseDate: e.target.value })}
@@ -266,8 +254,8 @@ export function NewStaffClaimForm() {
                   />
                 </div>
                 <div>
-                  <Label>Time</Label>
-                  <Input
+                  <Label htmlFor="claim-time">Time</Label>
+                  <Input id="claim-time"
                     type="time"
                     value={form.travelTime}
                     onChange={(e) => setForm({ ...form, travelTime: e.target.value })}
@@ -276,52 +264,52 @@ export function NewStaffClaimForm() {
                 </div>
               </div>
               <div>
-                <Label>Jurisdiction</Label>
-                <Input
+                <Label htmlFor="claim-jurisdiction">Jurisdiction</Label>
+                <Input id="claim-jurisdiction"
                   value={form.jurisdiction}
                   onChange={(e) => setForm({ ...form, jurisdiction: e.target.value })}
                   required
                 />
               </div>
               <div>
-                <Label>Centre / State</Label>
-                <Input value={form.centreState} onChange={(e) => setForm({ ...form, centreState: e.target.value })} />
+                <Label htmlFor="claim-centre">Centre / State</Label>
+                <Input id="claim-centre" value={form.centreState} onChange={(e) => setForm({ ...form, centreState: e.target.value })} />
               </div>
               <div>
-                <Label>Location</Label>
-                <Input
+                <Label htmlFor="claim-location">Location</Label>
+                <Input id="claim-location"
                   value={form.location}
                   onChange={(e) => setForm({ ...form, location: e.target.value })}
                   required
                 />
               </div>
               <div>
-                <Label>Map Link</Label>
-                <Input value={form.mapLink} onChange={(e) => setForm({ ...form, mapLink: e.target.value })} />
+                <Label htmlFor="claim-map">Map Link</Label>
+                <Input id="claim-map" value={form.mapLink} onChange={(e) => setForm({ ...form, mapLink: e.target.value })} />
               </div>
               <div>
-                <Label>Period</Label>
-                <Input value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} required />
+                <Label htmlFor="claim-period">Period</Label>
+                <Input id="claim-period" value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} required />
               </div>
               <div>
-                <Label>Issue</Label>
-                <Textarea value={form.issue} onChange={(e) => setForm({ ...form, issue: e.target.value })} required />
+                <Label htmlFor="claim-issue">Issue</Label>
+                <Textarea id="claim-issue" value={form.issue} onChange={(e) => setForm({ ...form, issue: e.target.value })} required />
               </div>
               <div>
-                <Label>Reply from Department</Label>
-                <Textarea
+                <Label htmlFor="claim-reply">Reply from Department</Label>
+                <Textarea id="claim-reply"
                   value={form.replyFromDepartment}
                   onChange={(e) => setForm({ ...form, replyFromDepartment: e.target.value })}
                 />
               </div>
               <div>
-                <Label>Travel Mode</Label>
+                <Label htmlFor="claim-travel-mode">Travel Mode</Label>
                 <Select
                   value={form.travelMode}
                   onValueChange={(v) => setForm({ ...form, travelMode: v as 'cab' | 'own_vehicle' })}
                   required
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="claim-travel-mode">
                     <SelectValue placeholder="Select mode" />
                   </SelectTrigger>
                   <SelectContent>
@@ -334,9 +322,9 @@ export function NewStaffClaimForm() {
                 </Select>
               </div>
               <div>
-                <Label>Paid by</Label>
+                <Label htmlFor="claim-payer">Paid by</Label>
                 <Select value={form.expensePayerId} onValueChange={(v) => setForm({ ...form, expensePayerId: v })}>
-                  <SelectTrigger>
+                  <SelectTrigger id="claim-payer">
                     <SelectValue placeholder="Self" />
                   </SelectTrigger>
                   <SelectContent>
@@ -352,9 +340,9 @@ export function NewStaffClaimForm() {
           ) : (
             <>
               <div>
-                <Label>Paid by</Label>
+                <Label htmlFor="claim-payer">Paid by</Label>
                 <Select value={form.expensePayerId} onValueChange={(v) => setForm({ ...form, expensePayerId: v })}>
-                  <SelectTrigger>
+                  <SelectTrigger id="claim-payer">
                     <SelectValue placeholder="Self" />
                   </SelectTrigger>
                   <SelectContent>
@@ -367,8 +355,8 @@ export function NewStaffClaimForm() {
                 </Select>
               </div>
               <div>
-                <Label>Date</Label>
-                <Input
+                <Label htmlFor="claim-date">Date</Label>
+                <Input id="claim-date"
                   type="date"
                   value={form.expenseDate}
                   onChange={(e) => setForm({ ...form, expenseDate: e.target.value })}
@@ -391,9 +379,9 @@ export function NewStaffClaimForm() {
                   return (
                   <div key={idx} className="grid gap-2 border rounded-lg p-3 sm:grid-cols-2">
                     <div>
-                      <Label>Person</Label>
+                      <Label htmlFor={`claim-person-${idx}`}>Person</Label>
                       <Select value={p.userId || undefined} onValueChange={(v) => updateParticipant(idx, { userId: v })}>
-                        <SelectTrigger>
+                        <SelectTrigger id={`claim-person-${idx}`}>
                           <SelectValue placeholder="Select person" />
                         </SelectTrigger>
                         <SelectContent>
@@ -406,7 +394,7 @@ export function NewStaffClaimForm() {
                       </Select>
                     </div>
                     <div>
-                      <Label>Engagement</Label>
+                      <Label htmlFor={`claim-engagement-${idx}`}>Engagement</Label>
                       <Select
                         value={p.engagementId || undefined}
                         onValueChange={(v) => {
@@ -417,7 +405,7 @@ export function NewStaffClaimForm() {
                           });
                         }}
                       >
-                        <SelectTrigger>
+                        <SelectTrigger id={`claim-engagement-${idx}`}>
                           <SelectValue placeholder="Optional" />
                         </SelectTrigger>
                         <SelectContent>
@@ -430,7 +418,7 @@ export function NewStaffClaimForm() {
                       </Select>
                     </div>
                     <div>
-                      <Label>Client Name</Label>
+                      <Label htmlFor={`claim-client-${idx}`}>Client Name</Label>
                       <Select
                         value={p.clientId || undefined}
                         onValueChange={(v) => {
@@ -441,7 +429,7 @@ export function NewStaffClaimForm() {
                           });
                         }}
                       >
-                        <SelectTrigger>
+                        <SelectTrigger id={`claim-client-${idx}`}>
                           <SelectValue placeholder="Optional" />
                         </SelectTrigger>
                         <SelectContent>
@@ -454,12 +442,12 @@ export function NewStaffClaimForm() {
                       </Select>
                     </div>
                     <div>
-                      <Label>Activity Classification</Label>
+                      <Label htmlFor={`claim-activity-${idx}`}>Activity Classification</Label>
                       <Select
                         value={p.workType || undefined}
                         onValueChange={(v) => updateParticipant(idx, { workType: v })}
                       >
-                        <SelectTrigger>
+                        <SelectTrigger id={`claim-activity-${idx}`}>
                           <SelectValue placeholder="Optional" />
                         </SelectTrigger>
                         <SelectContent>
@@ -472,27 +460,8 @@ export function NewStaffClaimForm() {
                       </Select>
                     </div>
                     <div className="sm:col-span-2">
-                      <Label>Manager / Partner</Label>
-                      <Select
-                        value={p.managerId || undefined}
-                        onValueChange={(v) => updateParticipant(idx, { managerId: v })}
-                        required
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select approver" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {approvers.map((a) => (
-                            <SelectItem key={a.id} value={a.id}>
-                              {a.firstName} {a.lastName} ({a.role})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Label>Notes</Label>
-                      <Textarea
+                      <Label htmlFor={`claim-notes-${idx}`}>Notes</Label>
+                      <Textarea id={`claim-notes-${idx}`}
                         value={p.notes}
                         onChange={(e) => updateParticipant(idx, { notes: e.target.value })}
                         rows={2}
@@ -511,8 +480,8 @@ export function NewStaffClaimForm() {
           </div>
 
           <div>
-            <Label>Receipt / proof</Label>
-            <Input
+            <Label htmlFor="claim-receipt">Receipt / proof</Label>
+            <Input id="claim-receipt"
               type="file"
               accept=".pdf,.jpg,.jpeg,.png,image/*,application/pdf"
               capture="environment"

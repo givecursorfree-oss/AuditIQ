@@ -4,6 +4,7 @@ import { prisma } from '../index.js';
 import { authenticate, AuthRequest } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
 import {
+  canSignAs,
   engagementIdsFilter,
   requireEngagementAccess,
   requireWorkpaperAccess,
@@ -158,7 +159,7 @@ router.post('/:id/rollback', async (req: AuthRequest, res: Response): Promise<vo
     const details = JSON.parse(log.details || '{}');
     if (!details.oldState) { res.status(400).json({ error: 'No state to rollback to' }); return; }
     
-    const { id, createdAt, updatedAt, engagementId, preparedById, ...rest } = details.oldState;
+    const { id, createdAt, updatedAt, engagementId, preparedById, status, ...rest } = details.oldState;
     const workpaper = await prisma.workpaper.update({
       where: { id: req.params.id },
       data: rest,
@@ -183,6 +184,14 @@ router.post('/:id/rollback', async (req: AuthRequest, res: Response): Promise<vo
 });
 
 // PATCH /api/workpapers/:id/status
+const reviewTransitions: Record<string, { from: string[]; roles: string[] }> = {
+  Prepared: { from: ['Draft', 'Needs Revision'], roles: ['Staff', 'Intern', 'Manager', 'Partner', 'Admin'] },
+  'Under Review': { from: ['Prepared'], roles: ['Staff', 'Intern', 'Manager', 'Partner', 'Admin'] },
+  Reviewed: { from: ['Under Review'], roles: ['Manager', 'Partner', 'Admin'] },
+  'Needs Revision': { from: ['Under Review'], roles: ['Manager', 'Partner', 'Admin'] },
+  Approved: { from: ['Reviewed'], roles: ['Partner'] },
+};
+
 const statusSchema = z.object({
   status: z.enum(['Draft', 'Prepared', 'Under Review', 'Reviewed', 'Approved', 'Needs Revision']),
 });
@@ -191,11 +200,27 @@ router.patch('/:id/status', async (req: AuthRequest, res: Response): Promise<voi
   try {
     if (!(await requireWorkpaperAccess(req, res, String(req.params.id)))) return;
     const { status } = statusSchema.parse(req.body);
-    const workpaper = await prisma.workpaper.update({
-      where: { id: req.params.id },
+    const allowed = reviewTransitions[status];
+    if (!allowed?.roles.includes(req.user!.role)) {
+      res.status(403).json({ error: 'You are not authorized for this status change' });
+      return;
+    }
+    const id = String(req.params.id);
+    const result = await prisma.workpaper.updateMany({
+      where: {
+        id,
+        status: { in: allowed.from },
+        ...(status === 'Approved' ? {
+          engagement: { OR: [{ partnerInChargeId: req.user!.id }, { partnerInChargeId: null }] },
+        } : {}),
+      },
       data: { status },
     });
-    res.json(workpaper);
+    if (!result.count) {
+      res.status(409).json({ error: 'Workpaper cannot move to that status' });
+      return;
+    }
+    res.json(await prisma.workpaper.findUnique({ where: { id } }));
   } catch (err) {
     if (err instanceof z.ZodError) { res.status(400).json({ error: 'Validation failed', details: err.errors }); return; }
     logger.error('Update workpaper status error:', err);
@@ -286,13 +311,25 @@ router.patch('/comments/:commentId/resolve', async (req: AuthRequest, res: Respo
 router.post('/:id/signoff', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     if (!(await requireWorkpaperAccess(req, res, String(req.params.id)))) return;
-    const { type, status, comments } = req.body;
+    const { type, status, comments } = z.object({
+      type: z.enum(['Preparer', 'Manager', 'Partner']),
+      status: z.enum(['Approved', 'Rejected']).default('Approved'),
+      comments: z.string().optional(),
+    }).parse(req.body);
+    const workpaper = await prisma.workpaper.findUnique({
+      where: { id: String(req.params.id) },
+      select: { engagement: { select: { partnerInChargeId: true } } },
+    });
+    if (!workpaper || !canSignAs(req.user!.role, req.user!.id, type, workpaper.engagement.partnerInChargeId)) {
+      res.status(403).json({ error: 'You are not authorized to sign in this capacity' });
+      return;
+    }
     const signoff = await prisma.signOff.create({
       data: {
         workpaperId: req.params.id,
         userId: req.user!.id,
-        type: type || req.user!.role,
-        status: status || 'Approved',
+        type,
+        status,
         comments,
         signedAt: status === 'Approved' ? new Date() : undefined,
       },
@@ -300,6 +337,7 @@ router.post('/:id/signoff', async (req: AuthRequest, res: Response): Promise<voi
     });
     res.status(201).json(signoff);
   } catch (err) {
+    if (err instanceof z.ZodError) { res.status(400).json({ error: 'Invalid sign-off' }); return; }
     logger.error('Signoff error:', err);
     res.status(500).json({ error: 'Failed to create sign-off' });
   }

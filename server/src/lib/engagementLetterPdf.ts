@@ -2,7 +2,7 @@ import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
-import { getEnv } from './env.js';
+import { clientYearDirectory } from './folderProvisioner.js';
 
 export interface EngagementLetterInput {
   firm: {
@@ -59,10 +59,8 @@ function fmtINR(n?: number | null): string {
 export async function generateEngagementLetterPdf(
   input: EngagementLetterInput
 ): Promise<string> {
-  const root = getEnv().CLIENT_STORAGE_ROOT;
-  const slugClient = input.client.name.replace(/[^a-zA-Z0-9 &-]/g, '').trim() || 'Client';
   const slugTitle = input.engagement.title.replace(/[^a-zA-Z0-9 &-]/g, '').trim() || 'Engagement';
-  const folder = path.resolve(root, slugClient, input.engagement.financialYear, 'Correspondence');
+  const folder = path.join(clientYearDirectory(input.client.name, input.engagement.financialYear), 'Correspondence');
   await fsp.mkdir(folder, { recursive: true });
   const filePath = path.join(folder, `EL-${slugTitle}.pdf`);
 

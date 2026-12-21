@@ -2,7 +2,12 @@
 # Variables: ${DOMAIN} ${API_DOMAIN}
 # Example: DOMAIN=auditiq.mkdandeker.com  API_DOMAIN=api.mkdandeker.com
 
-log_format auditiq_app_https_path '$remote_addr [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent';
+map $uri $auditiq_app_https_path_uri {
+    ~*^/(?:api/document-shares/(?:access|info)|shared)(?:/|$) /redacted-share-link;
+    default $uri;
+}
+
+log_format auditiq_app_https_path '$remote_addr [$time_local] "$request_method $auditiq_app_https_path_uri $server_protocol" $status $body_bytes_sent';
 
 map $http_upgrade $connection_upgrade {
     default upgrade;

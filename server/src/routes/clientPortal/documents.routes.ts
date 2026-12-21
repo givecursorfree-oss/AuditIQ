@@ -7,7 +7,7 @@ import logger from '../../lib/logger.js';
 import { getEnv } from '../../lib/env.js';
 import type { AuthRequest } from '../../middleware/auth.js';
 import { isEngagementActivated } from '../../lib/clientScope.js';
-import { validateUploadOrRemove } from '../../lib/fileSignature.js';
+import { discardUncommittedUpload, validateUploadOrRemove } from '../../lib/fileSignature.js';
 import { clientPortalUpload, getClientPortalScope } from './shared.js';
 import { clientPortalDocumentWhere } from '../../lib/documentAccess.js';
 
@@ -55,6 +55,7 @@ router.get('/documents', async (req: AuthRequest, res: Response): Promise<void> 
 });
 
 router.post('/documents/upload', clientPortalUpload.single('file'), async (req: AuthRequest, res: Response): Promise<void> => {
+  let committed = false;
   try {
     const file = req.file;
     if (!file) {
@@ -113,6 +114,8 @@ router.post('/documents/upload', clientPortalUpload.single('file'), async (req: 
       },
     });
 
+    committed = true;
+
     // Notify assigned team about the upload
     const assigneeIds = [engagement.partnerInChargeId, engagement.managerId, engagement.articleAssistantId].filter(Boolean) as string[];
     if (assigneeIds.length > 0) {
@@ -150,11 +153,14 @@ router.post('/documents/upload', clientPortalUpload.single('file'), async (req: 
   } catch (err) {
     logger.error('Client portal - upload document error', { error: (err as Error).message });
     res.status(500).json({ error: 'Failed to upload document' });
+  } finally {
+    if (!committed) await discardUncommittedUpload(req.file?.path);
   }
 });
 
 // POST /api/client/checklist/:itemId/upload — upload file for a checklist item
 router.post('/checklist/:itemId/upload', clientPortalUpload.single('file'), async (req: AuthRequest, res: Response): Promise<void> => {
+  let committed = false;
   try {
     const file = req.file;
     if (!file) {
@@ -193,30 +199,34 @@ router.post('/checklist/:itemId/upload', clientPortalUpload.single('file'), asyn
     }
 
     const userId = req.user!.id;
-    const document = await prisma.document.create({
-      data: {
-        fileName: file.filename,
-        originalName: file.originalname,
-        mimeType: file.mimetype,
-        size: file.size,
-        storagePath: file.path,
-        category: item.title,
-        folder: 'Client Upload',
-        engagementId: item.engagementId,
-        uploadedById: userId,
-      },
-    });
+    const document = await prisma.$transaction(async (tx) => {
+      const uploaded = await tx.document.create({
+        data: {
+          fileName: file.filename,
+          originalName: file.originalname,
+          mimeType: file.mimetype,
+          size: file.size,
+          storagePath: file.path,
+          category: item.title,
+          folder: 'Client Upload',
+          engagementId: item.engagementId,
+          uploadedById: userId,
+        },
+      });
 
-    await prisma.dataChecklistItem.update({
-      where: { id: item.id },
-      data: {
-        status: 'Received',
-        receivedAt: new Date(),
-        documentId: document.id,
-        revisionNotes: null,
-        revisionRequestedAt: null,
-      },
+      await tx.dataChecklistItem.update({
+        where: { id: item.id },
+        data: {
+          status: 'Received',
+          receivedAt: new Date(),
+          documentId: uploaded.id,
+          revisionNotes: null,
+          revisionRequestedAt: null,
+        },
+      });
+      return uploaded;
     });
+    committed = true;
 
     const assigneeIds = [
       item.engagement.partnerInChargeId,
@@ -255,6 +265,8 @@ router.post('/checklist/:itemId/upload', clientPortalUpload.single('file'), asyn
   } catch (err) {
     logger.error('Client portal - checklist upload error', { error: (err as Error).message });
     res.status(500).json({ error: 'Failed to upload document' });
+  } finally {
+    if (!committed) await discardUncommittedUpload(req.file?.path);
   }
 });
 

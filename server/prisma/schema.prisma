@@ -20,8 +20,26 @@ model Role {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  permissions RolePermission[]
-  users       User[]
+  firmId       String?
+  firm         Firm? @relation(fields: [firmId], references: [id])
+  firmSettings FirmRoleSettings[]
+  permissions  RolePermission[]
+  users        User[]
+
+  @@index([firmId])
+}
+
+model FirmRoleSettings {
+  firmId        String
+  roleId        String
+  description   String?
+  isActive      Boolean?
+  permissionIds Json?
+  firm          Firm @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  role          Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([firmId, roleId])
+  @@index([roleId])
 }
 
 model Permission {
@@ -189,6 +207,8 @@ model User {
 }
 
 model Firm {
+  roles        Role[]
+  roleSettings FirmRoleSettings[]
   id             String   @id @default(uuid())
   name           String
   registrationNo String?

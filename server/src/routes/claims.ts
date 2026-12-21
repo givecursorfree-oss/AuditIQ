@@ -137,19 +137,18 @@ router.post('/dept-visit', async (req: AuthRequest, res: Response): Promise<void
   }
 });
 
+function claimReviewerStaffFilter(req: AuthRequest) {
+  const { id, firmId, role } = req.user!;
+  return {
+    firmId: firmId ?? '__none__',
+    ...(!['Partner', 'Admin'].includes(role) ? { OR: [{ id }, { reportsToId: id }] } : {}),
+  };
+}
+
 /** GET /api/claims/pending */
 router.get('/pending', authorize('Partner', 'Admin', 'Manager'), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const firmId = req.user!.firmId!;
-    const subordinates = await prisma.user.findMany({
-      where: { firmId, reportsToId: req.user!.id },
-      select: { id: true },
-    });
-    const staffIds = [req.user!.id, ...subordinates.map((s) => s.id)];
-    const isFirmWide = ['Partner', 'Admin'].includes(req.user!.role);
-    const staffFilter = isFirmWide
-      ? { firmId }
-      : { firmId, id: { in: staffIds } };
+    const staffFilter = claimReviewerStaffFilter(req);
 
     const [lateHours, deptVisits] = await Promise.all([
       prisma.lateHoursClaim.findMany({
@@ -190,13 +189,13 @@ router.get('/pending', authorize('Partner', 'Admin', 'Manager'), async (req: Aut
 
 async function findFirmLateHoursClaim(req: AuthRequest, id: string) {
   return prisma.lateHoursClaim.findFirst({
-    where: { id, staff: { firmId: req.user!.firmId! } },
+    where: { id, staff: claimReviewerStaffFilter(req), status: 'pending' },
   });
 }
 
 async function findFirmDeptVisitClaim(req: AuthRequest, id: string) {
   return prisma.deptVisitClaim.findFirst({
-    where: { id, staff: { firmId: req.user!.firmId! } },
+    where: { id, staff: claimReviewerStaffFilter(req), status: 'pending' },
   });
 }
 
@@ -227,7 +226,7 @@ router.patch(
         return;
       }
       const claim = await prisma.lateHoursClaim.update({
-        where: { id: existing.id },
+        where: { id: existing.id, staff: claimReviewerStaffFilter(req), status: 'pending' },
         data: {
           status: 'approved',
           reviewedById: req.user!.id,
@@ -246,6 +245,10 @@ router.patch(
       });
       res.json(claim);
     } catch (err) {
+      if ((err as { code?: string }).code === 'P2025') {
+        res.status(409).json({ error: 'Claim is no longer pending or available to you' });
+        return;
+      }
       res.status(500).json({ error: 'Failed to approve claim' });
     }
   }
@@ -263,7 +266,7 @@ router.patch(
         return;
       }
       const claim = await prisma.lateHoursClaim.update({
-        where: { id: existing.id },
+        where: { id: existing.id, staff: claimReviewerStaffFilter(req), status: 'pending' },
         data: {
           status: 'rejected',
           reviewedById: req.user!.id,
@@ -282,6 +285,10 @@ router.patch(
       });
       res.json(claim);
     } catch (err) {
+      if ((err as { code?: string }).code === 'P2025') {
+        res.status(409).json({ error: 'Claim is no longer pending or available to you' });
+        return;
+      }
       res.status(500).json({ error: 'Failed to reject claim' });
     }
   }
@@ -299,7 +306,7 @@ router.patch(
         return;
       }
       const claim = await prisma.deptVisitClaim.update({
-        where: { id: existing.id },
+        where: { id: existing.id, staff: claimReviewerStaffFilter(req), status: 'pending' },
         data: {
           status: 'approved',
           reviewedById: req.user!.id,
@@ -318,6 +325,10 @@ router.patch(
       });
       res.json(claim);
     } catch (err) {
+      if ((err as { code?: string }).code === 'P2025') {
+        res.status(409).json({ error: 'Claim is no longer pending or available to you' });
+        return;
+      }
       res.status(500).json({ error: 'Failed to approve claim' });
     }
   }
@@ -335,7 +346,7 @@ router.patch(
         return;
       }
       const claim = await prisma.deptVisitClaim.update({
-        where: { id: existing.id },
+        where: { id: existing.id, staff: claimReviewerStaffFilter(req), status: 'pending' },
         data: {
           status: 'rejected',
           reviewedById: req.user!.id,
@@ -354,6 +365,10 @@ router.patch(
       });
       res.json(claim);
     } catch (err) {
+      if ((err as { code?: string }).code === 'P2025') {
+        res.status(409).json({ error: 'Claim is no longer pending or available to you' });
+        return;
+      }
       res.status(500).json({ error: 'Failed to reject claim' });
     }
   }

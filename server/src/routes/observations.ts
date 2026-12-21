@@ -2,13 +2,14 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../index.js';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth.js';
+import { engagementAccessWhereForUser, requireEngagementAccess } from '../lib/engagementAccess.js';
 import logger from '../lib/logger.js';
 
 const router = Router();
 router.use(authenticate);
 
 const observationSchema = z.object({
-  title: z.string().min(1),
+  title: z.string().trim().min(1),
   severity: z.enum(['Critical', 'Moderate', 'Low']).optional(),
   criteria: z.string().optional(),
   condition: z.string().optional(),
@@ -20,7 +21,7 @@ const observationSchema = z.object({
 });
 
 const observationUpdateSchema = z.object({
-  title: z.string().min(1).optional(),
+  title: z.string().trim().min(1).optional(),
   severity: z.enum(['Critical', 'Moderate', 'Low']).optional(),
   criteria: z.string().optional(),
   condition: z.string().optional(),
@@ -46,7 +47,8 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
     const firmId = requireFirmId(req, res);
     if (!firmId) return;
     const { engagementId, severity, status } = req.query;
-    const where: Record<string, unknown> = { engagement: { firmId } };
+    const scope = await engagementAccessWhereForUser(req.user!.id);
+    const where: Record<string, unknown> = { engagement: { AND: [{ firmId }, scope] } };
     if (engagementId) where.engagementId = String(engagementId);
     if (severity) where.severity = String(severity);
     if (status) where.status = String(status);
@@ -80,6 +82,8 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
       res.status(404).json({ error: 'Engagement not found' });
       return;
     }
+
+    if (!(await requireEngagementAccess(req, res, engagement.id))) return;
 
     const observation = await prisma.observation.create({
       data: {
@@ -115,12 +119,14 @@ router.patch('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
 
     const existing = await prisma.observation.findFirst({
       where: { id: req.params.id, engagement: { firmId } },
-      select: { id: true },
+      select: { id: true, engagementId: true },
     });
     if (!existing) {
       res.status(404).json({ error: 'Observation not found' });
       return;
     }
+
+    if (!(await requireEngagementAccess(req, res, existing.engagementId))) return;
 
     const observation = await prisma.observation.update({
       where: { id: existing.id },
@@ -155,13 +161,14 @@ router.delete('/:id', authorize('Partner', 'Admin', 'Manager'), async (req: Auth
 
     const existing = await prisma.observation.findFirst({
       where: { id: req.params.id, engagement: { firmId } },
-      select: { id: true },
+      select: { id: true, engagementId: true },
     });
     if (!existing) {
       res.status(404).json({ error: 'Observation not found' });
       return;
     }
 
+    if (!(await requireEngagementAccess(req, res, existing.engagementId))) return;
     await prisma.observation.delete({ where: { id: existing.id } });
     res.json({ success: true });
   } catch (err) {

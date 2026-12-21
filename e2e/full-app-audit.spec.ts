@@ -14,7 +14,6 @@ const PARTNER_ROUTES = [
   '/document-library',
   '/admin/scheduler',
   '/compliance-calendar',
-  '/timesheets',
   '/billing/pending',
   '/claims/pending',
   '/notices',
@@ -88,25 +87,44 @@ test.describe('Full application audit', () => {
     const issues: AuditIssue[] = [];
     await login(page, USERS.partner.email);
 
-    let engagementId: string | null = null;
-    try {
-      const res = await page.request.get('/api/engagements');
-      if (res.ok()) {
-        const data = (await res.json()) as { id: string }[];
-        engagementId = data[0]?.id ?? null;
-      }
-    } catch {
-      /* ignore */
+    const response = await page.request.get('/api/engagements?limit=1');
+    await expect(response).toBeOK();
+    const { engagements } = (await response.json()) as { engagements: { id: string }[] };
+    let engagementId = engagements[0]?.id;
+    if (!engagementId) {
+      const [clientsResponse, usersResponse] = await Promise.all([
+        page.request.get('/api/clients?limit=1'),
+        page.request.get('/api/admin/users'),
+      ]);
+      await expect(clientsResponse).toBeOK();
+      await expect(usersResponse).toBeOK();
+      const { clients } = await clientsResponse.json();
+      const users = await usersResponse.json() as { id: string; email: string }[];
+      const clientId = clients[0]?.id;
+      const partnerInChargeId = users.find(({ email }) => email === USERS.partner.email)?.id;
+      const managerId = users.find(({ email }) => email === USERS.manager.email)?.id;
+      expect(clientId && partnerInChargeId && managerId, 'Seed the audit client, partner, and manager').toBeTruthy();
+      const created = await page.request.post('/api/engagements', {
+        data: { title: 'Playwright audit engagement', type: 'Statutory', financialYear: '2025-26', clientId, partnerInChargeId, managerId },
+      });
+      await expect(created).toBeOK();
+      ({ id: engagementId } = await created.json());
     }
+    expect(engagementId, 'An engagement is required to audit detail and letter pages').toBeTruthy();
 
-    const routes = [...PARTNER_ROUTES];
-    if (engagementId) {
-      routes.push(`/engagements/${engagementId}`);
-      routes.push(`/engagements/${engagementId}/letter`);
-    }
+    const recordRoutes = [
+      `/engagements/${engagementId}`,
+      `/engagements/${engagementId}/letter`,
+    ];
 
-    for (const route of routes) {
+    for (const route of PARTNER_ROUTES) {
       await auditRoute(page, route, issues, SMOKE);
+    }
+    for (const route of recordRoutes) {
+      await test.step(`Audit ${route}`, async () => {
+        await auditRoute(page, route, issues, SMOKE);
+        expect(new URL(page.url()).pathname).toBe(route);
+      });
     }
 
     printReport('Partner', issues);
@@ -140,6 +158,15 @@ test.describe('Full application audit', () => {
     await page.waitForLoadState('domcontentloaded');
     const applyTab = page.getByRole('button', { name: /apply for leave/i });
     expect(await applyTab.isVisible().catch(() => false)).toBe(false);
+  });
+
+  test('HR timesheets page', async ({ page }) => {
+    const issues: AuditIssue[] = [];
+    await login(page, USERS.hr.email);
+    await auditRoute(page, '/timesheets', issues, SMOKE);
+    await expect(page.getByRole('heading', { name: 'Timesheets', exact: true })).toBeVisible();
+    const critical = issues.filter((issue) => issue.kind !== 'console');
+    expect(critical, formatFailures(critical)).toHaveLength(0);
   });
 
   test('client portal pages', async ({ page }) => {

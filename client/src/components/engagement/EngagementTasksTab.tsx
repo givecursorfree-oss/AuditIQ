@@ -765,13 +765,13 @@ export default function EngagementTasksTab({ engagementId, highlightTaskId }: Pr
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label>Task name</Label>
-              <Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+              <Label htmlFor="task-name">Task name</Label>
+              <Input id="task-name" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
             </div>
             <div>
-              <Label>Assign to</Label>
+              <Label htmlFor="task-assignee">Assign to</Label>
               <Select value={form.assigneeId} onValueChange={(v) => setForm({ ...form, assigneeId: v })}>
-                <SelectTrigger>
+                <SelectTrigger id="task-assignee">
                   <SelectValue placeholder={assigneeOptions.length ? 'Select staff' : 'Loading staff…'} />
                 </SelectTrigger>
                 <SelectContent>
@@ -805,16 +805,16 @@ export default function EngagementTasksTab({ engagementId, highlightTaskId }: Pr
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>Deadline</Label>
-                <Input
+                <Label htmlFor="task-deadline">Deadline</Label>
+                <Input id="task-deadline"
                   type="date"
                   value={form.dueDate}
                   onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
                 />
               </div>
               <div>
-                <Label>Est. hours</Label>
-                <Input
+                <Label htmlFor="task-hours">Est. hours</Label>
+                <Input id="task-hours"
                   type="number"
                   min={0}
                   step={0.5}
@@ -824,8 +824,8 @@ export default function EngagementTasksTab({ engagementId, highlightTaskId }: Pr
               </div>
             </div>
             <div>
-              <Label>Proposed timeline</Label>
-              <Input
+              <Label htmlFor="task-timeline">Proposed timeline</Label>
+              <Input id="task-timeline"
                 placeholder="e.g. 2 days"
                 value={form.proposedTimeline}
                 onChange={(e) => setForm({ ...form, proposedTimeline: e.target.value })}
@@ -833,12 +833,12 @@ export default function EngagementTasksTab({ engagementId, highlightTaskId }: Pr
             </div>
             {pipelineSteps.length > 0 ? (
               <div>
-                <Label>Pipeline stage</Label>
+                <Label htmlFor="task-stage">Pipeline stage</Label>
                 <Select
                   value={form.pipelineStage || pipelineSteps[0]?.code}
                   onValueChange={(v) => setForm({ ...form, pipelineStage: v })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="task-stage">
                     <SelectValue placeholder="Auto from title" />
                   </SelectTrigger>
                   <SelectContent>
@@ -852,8 +852,8 @@ export default function EngagementTasksTab({ engagementId, highlightTaskId }: Pr
               </div>
             ) : null}
             <div>
-              <Label>Notes</Label>
-              <Textarea
+              <Label htmlFor="task-notes">Notes</Label>
+              <Textarea id="task-notes"
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
                 rows={3}

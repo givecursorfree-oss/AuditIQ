@@ -16,7 +16,7 @@ export default function GlobalChatShell() {
   return (
     <>
       {chat?.chatEnabled && (
-        <>
+        <div className="contents [body:has([data-engagement-letter-dialog])_&]:hidden">
       <DynamicIslandChat
         rooms={chat!.rooms as IslandChatRoom[]}
         activeRoomId={chat!.activeRoomId}
@@ -41,7 +41,7 @@ export default function GlobalChatShell() {
         emptyLabel={chat!.isClient ? 'Message your team' : 'Messages'}
         headerLabel={chat!.isClient ? 'YOUR TEAM CHATS' : 'CONVERSATIONS'}
       />
-        </>
+        </div>
       )}
     </>
   );

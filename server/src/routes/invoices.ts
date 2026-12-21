@@ -37,7 +37,7 @@ router.get('/', requirePermission('invoices', 'view'), async (req: AuthRequest, 
       where,
       include: {
         client: { select: { id: true, name: true } },
-        engagement: { select: { id: true, title: true } },
+        engagement: { select: { id: true, title: true, firmId: true, clientId: true } },
         payments: true,
       },
       orderBy: { issueDate: 'desc' },
@@ -47,7 +47,11 @@ router.get('/', requirePermission('invoices', 'view'), async (req: AuthRequest, 
     const now = new Date();
     const enriched = invoices.map((inv) => {
       const overdue = inv.status === 'Unpaid' && inv.dueDate < now;
-      return { ...inv, displayStatus: overdue ? 'Overdue' : inv.status };
+      const { engagement } = inv;
+      const visibleEngagement = engagement?.firmId === req.user!.firmId && engagement?.clientId === inv.clientId
+        ? { id: engagement.id, title: engagement.title }
+        : null;
+      return { ...inv, engagement: visibleEngagement, displayStatus: overdue ? 'Overdue' : inv.status };
     });
 
     res.json(enriched);
@@ -68,6 +72,13 @@ router.post(
         where: { id: body.clientId, firmId: req.user!.firmId! },
       });
       if (!client) { res.status(404).json({ error: 'Client not found' }); return; }
+      if (body.engagementId) {
+        const engagement = await prisma.engagement.findFirst({
+          where: { id: body.engagementId, firmId: client.firmId, clientId: client.id },
+          select: { id: true },
+        });
+        if (!engagement) { res.status(400).json({ error: 'Engagement does not belong to this client' }); return; }
+      }
       const invoice = await prisma.invoice.create({
         data: {
           invoiceNo: body.invoiceNo,
@@ -105,34 +116,44 @@ router.post(
   async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const body = paymentSchema.parse(req.body);
-      const invoice = await prisma.invoice.findFirst({
-        where: { id: String(req.params.id), client: { firmId: req.user!.firmId! } },
-        include: { payments: true },
-      });
-      if (!invoice) { res.status(404).json({ error: 'Invoice not found' }); return; }
+      const invoiceId = String(req.params.id);
+      const firmId = req.user!.firmId;
+      if (!firmId) { res.status(404).json({ error: 'Invoice not found' }); return; }
 
-      const result = await prisma.$transaction(async (tx) => {
-        const payment = await tx.payment.create({
-          data: {
-            invoiceId: invoice.id,
-            amount: body.amount,
-            method: body.method,
-            reference: body.reference,
-            notes: body.notes,
-            paidAt: body.paidAt ? new Date(body.paidAt) : new Date(),
-          },
-        });
-        const newPaid = invoice.paidAmount + body.amount;
-        const status =
-          newPaid >= invoice.totalAmount ? 'Paid' : newPaid > 0 ? 'Partial' : 'Unpaid';
-        const updated = await tx.invoice.update({
-          where: { id: invoice.id },
-          data: { paidAmount: newPaid, status },
-        });
-        return { payment, invoice: updated };
-      });
-
-      res.status(201).json(result);
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const result = await prisma.$transaction(async (tx) => {
+            // Lock the invoice before inserting the payment, which references it.
+            const invoice = await tx.invoice.update({
+              where: { id: invoiceId, client: { firmId } },
+              data: { paidAmount: { increment: body.amount } },
+            });
+            const status = invoice.paidAmount >= invoice.totalAmount ? 'Paid' : 'Partial';
+            const updated = status === invoice.status ? invoice : await tx.invoice.update({
+              where: { id: invoice.id },
+              data: { status },
+            });
+            const payment = await tx.payment.create({
+              data: {
+                invoiceId: invoice.id,
+                amount: body.amount,
+                method: body.method,
+                reference: body.reference,
+                notes: body.notes,
+                paidAt: body.paidAt ? new Date(body.paidAt) : undefined,
+              },
+            });
+            return { payment, invoice: updated };
+          });
+          res.status(201).json(result);
+          return;
+        } catch (err) {
+          const { code } = err as { code?: string };
+          if (code === 'P2025') { res.status(404).json({ error: 'Invoice not found' }); return; }
+          if (code !== 'P2034') throw err;
+        }
+      }
+      res.status(409).json({ error: 'Invoice is busy. Try recording the payment again.' });
     } catch (err) {
       if (err instanceof z.ZodError) {
         res.status(400).json({ error: 'Validation failed', details: err.errors });

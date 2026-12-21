@@ -29,8 +29,22 @@ vi.mock('../compOffMail.js', () => ({
     : null,
 }));
 
+import { issueAccessToken, verifyAccessToken } from '../sessionCookies.js';
 import { signLeaveMailToken } from '../leaveMailAction.js';
 import router from '../../routes/leaveMailAction.js';
+
+describe('session token purpose', () => {
+  it('accepts issued session tokens', () => {
+    expect(verifyAccessToken(issueAccessToken('reviewer'))).toEqual({ id: 'reviewer' });
+  });
+
+  it('rejects pre-authentication and email action tokens', () => {
+    const challenge = jwt.sign({ id: 'reviewer', scope: '2fa-pending' }, 'test-signing-key', { expiresIn: '5m' });
+    const action = jwt.sign({ id: 'reviewer', typ: 'leave_action' }, 'test-signing-key', { expiresIn: '5m' });
+    expect(() => verifyAccessToken(challenge)).toThrow();
+    expect(() => verifyAccessToken(action)).toThrow();
+  });
+});
 
 describe('emailed decision confirmation', () => {
   const app = express();
@@ -71,7 +85,7 @@ describe('emailed decision confirmation', () => {
       method: 'POST',
       redirect: 'manual',
       headers: userId ? {
-        Cookie: `auditiq_token=${jwt.sign({ id: userId }, 'test-signing-key')}`,
+        Cookie: `auditiq_token=${issueAccessToken(userId)}`,
       } : {},
       body: new URLSearchParams({ token }),
     });

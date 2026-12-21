@@ -17,6 +17,10 @@ import { AccessibleTabList, AccessibleTabPanel } from '@/components/ui/accessibl
 import { ApprovalStatusBadge } from '@/components/mkd/WorkflowStatusBadge';
 import { modalBackdropProps } from '@/lib/interactiveProps';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 
 type ReportTab = 'reports' | 'form3cd' | 'observations';
 
@@ -38,8 +42,11 @@ export default function Reports() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [engagements, setEngagements] = useState<{ id: string; title: string }[]>([]);
+  const [engagementLoadError, setEngagementLoadError] = useState(false);
+  const [engagementLoadAttempt, setEngagementLoadAttempt] = useState(0);
   const [selectedEngagement, setSelectedEngagement] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [observationEditor, setObservationEditor] = useState<Observation | 'new' | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
 
   const toggleShareWithClient = async (reportId: string, currentlyShared: boolean) => {
@@ -72,11 +79,26 @@ export default function Reports() {
   };
 
   useEffect(() => {
-    api.get('/engagements').then(({ data }) => {
-      const list = (data.engagements || []).map((e: { id: string; title: string }) => ({ id: e.id, title: e.title }));
-      setEngagements(list);
-    }).catch(() => {});
-  }, []);
+    const controller = new AbortController();
+    async function loadEngagements() {
+      const options = new Map<string, { id: string; title: string }>();
+      let totalPages = 1;
+      for (let page = 1; page <= totalPages; page++) {
+        const { data } = await api.get<{ engagements: { id: string; title: string }[]; totalPages: number }>(
+          '/engagements',
+          { params: { page, limit: 100 }, signal: controller.signal },
+        );
+        totalPages = data.totalPages;
+        for (const { id, title } of data.engagements) options.set(id, { id, title });
+      }
+      if (!controller.signal.aborted) setEngagements([...options.values()]);
+    }
+
+    void loadEngagements().catch(() => {
+      if (!controller.signal.aborted) setEngagementLoadError(true);
+    });
+    return () => controller.abort();
+  }, [engagementLoadAttempt]);
 
   const fetchReports = () => {
     setLoading(true);
@@ -132,6 +154,10 @@ export default function Reports() {
             <Button type="button" size="sm" className="gap-2" onClick={() => setShowCreate(true)}>
               <Plus size={16} /> New Report
             </Button>
+          ) : tab === 'observations' ? (
+            <Button type="button" size="sm" onClick={() => setObservationEditor('new')}>
+              <Plus size={16} /> New observation
+            </Button>
           ) : undefined
         }
       />
@@ -147,6 +173,17 @@ export default function Reports() {
         active={tab}
         onChange={setTab}
       />
+
+      {engagementLoadError && (
+        <ErrorBanner
+          message="Could not load engagements."
+          onRetry={() => {
+            setEngagementLoadError(false);
+            setEngagementLoadAttempt((attempt) => attempt + 1);
+          }}
+          className="mt-3"
+        />
+      )}
 
       {loadError && (
         <ErrorBanner
@@ -286,7 +323,13 @@ export default function Reports() {
               <div key={o.id} className="card">
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-sm font-semibold text-foreground">{o.title}</p>
-                  <ApprovalStatusBadge status={o.severity} />
+                  <div className="flex items-center gap-2">
+                    <ApprovalStatusBadge status={o.severity} />
+                    <span className="text-sm">{o.status}</span>
+                    <Button type="button" size="sm" variant="outline" aria-label={`Edit observation: ${o.title}`} onClick={() => setObservationEditor(o)}>
+                      Edit
+                    </Button>
+                  </div>
                 </div>
                 {o.condition && <p className="text-xs text-muted-foreground mb-2">{o.condition}</p>}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-muted-foreground">
@@ -308,8 +351,111 @@ export default function Reports() {
         </>
       )}
 
+      {observationEditor && (
+        <ObservationEditor
+          observation={observationEditor === 'new' ? undefined : observationEditor}
+          engagements={engagements}
+          onClose={() => setObservationEditor(null)}
+          onSaved={fetchObservations}
+        />
+      )}
       {showCreate && <CreateReportModal onClose={() => setShowCreate(false)} onCreated={fetchReports} engagements={engagements} />}
     </AppPageContainer>
+  );
+}
+
+const observationFields = [
+  ['criteria', 'Criteria'],
+  ['condition', 'Condition'],
+  ['cause', 'Cause'],
+  ['effect', 'Effect'],
+  ['recommendation', 'Recommendation'],
+  ['managementResponse', 'Management response'],
+] as const;
+
+function ObservationEditor({ observation, engagements, onClose, onSaved }: {
+  observation?: Observation;
+  engagements: { id: string; title: string }[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [title, setTitle] = useState(observation?.title ?? '');
+  const [engagementId, setEngagementId] = useState('');
+  const [severity, setSeverity] = useState(observation?.severity ?? 'Moderate');
+  const [status, setStatus] = useState(observation?.status ?? 'Open');
+  const [details, setDetails] = useState(() => Object.fromEntries(
+    observationFields.map(([key]) => [key, observation?.[key] ?? ''])
+  ));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || !title.trim()) return;
+    setSaving(true);
+    setError('');
+    try {
+      const values = { title: title.trim(), severity, ...details };
+      if (observation) await api.patch(`/observations/${observation.id}`, { ...values, status });
+      else await api.post('/observations', { ...values, engagementId });
+      onSaved();
+      onClose();
+    } catch {
+      setError('Could not save the observation. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{observation ? 'Edit observation' : 'New observation'}</DialogTitle>
+          <DialogDescription className="sr-only">Record an observation for an engagement.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={save} className="space-y-3">
+          {error && <ErrorBanner message={error} />}
+          {!observation && (
+            <div>
+              <Label htmlFor="observation-engagement">Engagement</Label>
+              <select id="observation-engagement" className="input-field w-full" value={engagementId} onChange={(e) => setEngagementId(e.target.value)} required>
+                <option value="">Select an engagement</option>
+                {engagements.map((engagement) => <option key={engagement.id} value={engagement.id}>{engagement.title}</option>)}
+              </select>
+            </div>
+          )}
+          <div>
+            <Label htmlFor="observation-title">Title</Label>
+            <Input id="observation-title" value={title} onChange={(e) => setTitle(e.target.value)} required />
+          </div>
+          <div>
+            <Label htmlFor="observation-severity">Severity</Label>
+            <select id="observation-severity" className="input-field w-full" value={severity} onChange={(e) => setSeverity(e.target.value)}>
+              {['Low', 'Moderate', 'Critical'].map((value) => <option key={value}>{value}</option>)}
+            </select>
+          </div>
+          {observation && (
+            <div>
+              <Label htmlFor="observation-status">Status</Label>
+              <select id="observation-status" className="input-field w-full" value={status} onChange={(e) => setStatus(e.target.value)}>
+                {['Open', 'Resolved', 'Disputed'].map((value) => <option key={value}>{value}</option>)}
+              </select>
+            </div>
+          )}
+          {observationFields.map(([key, label]) => (
+            <div key={key}>
+              <Label htmlFor={`observation-${key}`}>{label}</Label>
+              <Textarea id={`observation-${key}`} value={details[key]} onChange={(e) => setDetails({ ...details, [key]: e.target.value })} rows={2} />
+            </div>
+          ))}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={saving || !title.trim()}>{saving ? 'Saving…' : 'Save observation'}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -28,7 +28,9 @@ export async function login(page: Page, email: string) {
   await page.waitForLoadState('domcontentloaded');
   await page.locator('input[type="email"], input[name="email"]').first().fill(email);
   await page.locator('input[type="password"]').first().fill(TEST_PASSWORD);
-  await page.getByRole('button', { name: /sign in to dashboard/i }).click();
+  const rejectCookies = page.getByRole('button', { name: 'Reject all', exact: true });
+  if (await rejectCookies.isVisible()) await rejectCookies.click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30_000 });
   await page.waitForLoadState('domcontentloaded');
   await dismissOverlays(page);

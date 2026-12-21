@@ -130,7 +130,9 @@ const envSchema = z.object({
    */
   API_PUBLIC_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
 
-  // Production hardening (default off — enable only for dev/bootstrap)
+  EXPENSE_SELF_APPROVER_ID: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
+
+  // Optional staff signup for already provisioned installations.
   ALLOW_STAFF_REGISTRATION: z.preprocess(
     (v) => (v === undefined || v === '' ? 'false' : v),
     z.enum(['true', 'false']).transform((x) => x === 'true')

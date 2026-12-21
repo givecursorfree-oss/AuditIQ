@@ -39,7 +39,8 @@ bash scripts/vps-api-only.sh
 | `JWT_SECRET` | Min 32 characters |
 | `CLIENT_URL` | `http://YOUR_VPS_IP` or `https://your-domain.com` |
 | `VAULT_ENCRYPTION_KEY` | 32+ byte secret (Drive tokens, password vault) |
-| `ALLOW_STAFF_REGISTRATION` | `false` (first Partner via bootstrap only) |
+| `ALLOW_STAFF_REGISTRATION` | `false`. Optional signup is available after administrator provisioning. |
+| `EXPENSE_SELF_APPROVER_ID` | Optional user UUID for the one Manager allowed to approve a claim solely for themself. |
 | `SKIP_EMAIL_VERIFICATION` | `false` after SMTP is configured |
 | `SMTP_HOST` | Authenticated SMTP relay hostname |
 | `SMTP_PORT` | `587` for STARTTLS or `465` for implicit TLS |
@@ -63,7 +64,7 @@ docker compose up -d
 
 The **server** container runs `prisma migrate deploy` on start automatically.
 
-First login: with `ALLOW_STAFF_REGISTRATION=false`, the **first** staff register still works once on an empty database. After that, create users in **Settings → Admin**.
+Provision the initial administrator from the API container using `node scripts/bootstrap-admin.mjs`. Supply a unique `BOOTSTRAP_ADMIN_PASSWORD` through the deployment’s secret environment and set `BOOTSTRAP_ADMIN_EMAIL` to the administrator’s address. After setup, create users in **Settings → Admin**.
 
 ## Prisma on VPS
 

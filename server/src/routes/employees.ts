@@ -376,6 +376,11 @@ router.put('/:id/profile', authorize('Partner', 'Admin', 'Manager', 'HR'), async
   try {
     const { id } = req.params;
     if (!(await requireUserInFirm(req, res, id))) return;
+    const actor = req.user!;
+    if (!canViewSensitiveEmployeeData(actor.role, await getUserPermissionKeys(actor.id, actor.role))) {
+      res.status(403).json({ error: 'Insufficient permissions to edit employee profiles' });
+      return;
+    }
     const data = profileSchema.parse(req.body);
 
     const parsed: Record<string, unknown> = { ...data };

@@ -27,6 +27,7 @@ vi.mock('../prisma.js', () => ({ default: mockPrisma }));
 
 import {
   canAccessEngagement,
+  canSignAs,
   engagementIdsFilter,
 } from '../engagementAccess.js';
 
@@ -138,5 +139,13 @@ describe('engagementIdsFilter', () => {
     mockPrisma.engagement.findMany.mockResolvedValue([{ id: 'e3' }, { id: 'e4' }]);
     const filter = await engagementIdsFilter('u1', 'Staff', 'firm-a', 'AUDIT_EXECUTIVE');
     expect(filter).toEqual({ engagementId: { in: ['e3', 'e4'] } });
+  });
+});
+
+describe('sign-off authority', () => {
+  it('limits Partner approval to the engagement Partner', () => {
+    expect(canSignAs('Manager', 'manager', 'Partner', 'partner')).toBe(false);
+    expect(canSignAs('Partner', 'other-partner', 'Partner', 'partner')).toBe(false);
+    expect(canSignAs('Partner', 'partner', 'Partner', 'partner')).toBe(true);
   });
 });

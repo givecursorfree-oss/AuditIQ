@@ -95,79 +95,87 @@ export function buildCollectionSchema(firmId: string): TypesenseCollectionSchema
   };
 }
 
-function schemaHasEmbeddingField(schema: { fields?: Array<{ name: string }> }): boolean {
-  return Boolean(schema.fields?.some((f) => f.name === 'embedding'));
+function schemaHasEmbeddingField(value: unknown): boolean {
+  const schema = value as { fields?: Array<{ name: string }> } | null;
+  return Boolean(schema?.fields?.some((field) => field.name === 'embedding'));
 }
 
-async function dropCollection(name: string): Promise<void> {
-  const res = await fetch(`${baseUrl()}/collections/${name}`, {
-    method: 'DELETE',
-    headers: headers(),
-  });
-  if (!res.ok && res.status !== 404) {
-    logger.warn('Typesense drop collection failed', { name, status: res.status });
-  }
+const collectionModes = new Map<string, boolean>();
+
+export function firmHasEmbeddings(firmId: string): boolean {
+  return isSemanticSearchEnabled() && collectionModes.get(firmId) === true;
 }
 
-async function createCollection(schema: TypesenseCollectionSchema): Promise<boolean> {
+async function createCollection(schema: TypesenseCollectionSchema): Promise<number> {
   const res = await fetch(`${baseUrl()}/collections`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify(schema),
+    signal: AbortSignal.timeout(30000),
   });
   if (!res.ok && res.status !== 409) {
-    const body = await res.text();
-    logger.warn('Typesense create collection failed', { status: res.status, body });
-    return false;
+    logger.warn('Typesense create collection failed', { status: res.status, body: (await res.text()).slice(0, 300) });
   }
-  return true;
+  return res.status;
 }
 
-/**
- * Ensure per-firm collection exists with semantic embedding field.
- * Drops and recreates legacy keyword-only collections.
- */
-export async function ensureCollection(firmId: string): Promise<{ upgraded: boolean }> {
+/** Existing keyword indexes stay usable while a model is unavailable. */
+export async function ensureCollection(firmId: string, upgrade = false): Promise<{ ready: boolean; created: boolean }> {
   const schema = buildCollectionSchema(firmId);
-  const name = schema.name;
-  const url = `${baseUrl()}/collections/${name}`;
-
-  const check = await fetch(url, { headers: headers() });
+  const embedding = schema.fields.find((field) => field.name === 'embedding');
+  const url = `${baseUrl()}/collections/${schema.name}`;
+  const read = () => fetch(url, { headers: headers(), signal: AbortSignal.timeout(5000) });
+  let check = await read();
   if (check.ok) {
-    const existing = (await check.json()) as { fields?: Array<{ name: string }> };
-    const needsSemantic = isSemanticSearchEnabled();
-    const hasEmbedding = schemaHasEmbeddingField(existing);
-
-    if (needsSemantic && !hasEmbedding) {
-      logger.info('Upgrading Typesense collection to semantic search', { collection: name });
-      await dropCollection(name);
-      await createCollection(schema);
-      return { upgraded: true };
+    let hasEmbedding = schemaHasEmbeddingField(await check.json());
+    if (upgrade && embedding && !hasEmbedding) {
+      try {
+        const result = await fetch(url, {
+          method: 'PATCH',
+          headers: headers(),
+          body: JSON.stringify({ fields: [embedding] }),
+          signal: AbortSignal.timeout(60000),
+        });
+        hasEmbedding = result.ok;
+        if (!result.ok) logger.warn('Typesense will use keyword search', { collection: schema.name, status: result.status });
+      } catch (error) {
+        logger.warn('Typesense embedding upgrade failed', { collection: schema.name, error: (error as Error).message });
+      }
     }
-    if (!needsSemantic && hasEmbedding) {
-      return { upgraded: false };
-    }
-    return { upgraded: false };
+    collectionModes.set(firmId, hasEmbedding);
+    return { ready: true, created: false };
   }
+  collectionModes.delete(firmId);
+  if (check.status !== 404) return { ready: false, created: false };
 
-  await createCollection(schema);
-  return { upgraded: false };
+  let status = 0;
+  if (embedding) {
+    try {
+      status = await createCollection(schema);
+    } catch (error) {
+      logger.warn('Typesense embedding setup failed', { collection: schema.name, error: (error as Error).message });
+    }
+  }
+  if (status !== 201 && status !== 409) {
+    status = await createCollection({ ...schema, fields: schema.fields.filter((field) => field.name !== 'embedding') });
+  }
+  check = await read();
+  if (!check.ok) return { ready: false, created: false };
+  collectionModes.set(firmId, schemaHasEmbeddingField(await check.json()));
+  return { ready: true, created: status === 201 || status === 409 };
 }
 
-/** Upgrade all firm collections after enabling semantic search (call on server startup). */
-export async function migrateAllFirmCollections(
-  firmIds: string[]
-): Promise<string[]> {
-  const upgraded: string[] = [];
+/** Initialize firm indexes and return newly created collections that need their existing documents. */
+export async function migrateAllFirmCollections(firmIds: string[]): Promise<string[]> {
+  const created: string[] = [];
   for (const firmId of firmIds) {
     try {
-      const result = await ensureCollection(firmId);
-      if (result.upgraded) upgraded.push(firmId);
+      if ((await ensureCollection(firmId, true)).created) created.push(firmId);
     } catch (err) {
-      logger.warn('Collection migration failed', { firmId, error: (err as Error).message });
+      logger.warn('Collection initialization failed', { firmId, error: (err as Error).message });
     }
   }
-  return upgraded;
+  return created;
 }
 
 export async function upsertDocument(
@@ -175,7 +183,7 @@ export async function upsertDocument(
   doc: TypesenseDocument
 ): Promise<boolean> {
   try {
-    await ensureCollection(firmId);
+    if (!(await ensureCollection(firmId)).ready) return false;
     const name = collectionName(firmId);
     const res = await fetch(`${baseUrl()}/collections/${name}/documents?action=upsert`, {
       method: 'POST',
@@ -300,7 +308,7 @@ export async function searchDocuments(
     const name = collectionName(firmId);
     const limit = opts.limit ?? 20;
     const filterBy = buildAccessFilter(firmId, opts.engagementIds);
-    const semantic = isSemanticSearchEnabled();
+    const semantic = firmHasEmbeddings(firmId);
 
     const baseParams = new URLSearchParams({
       q,

@@ -4,7 +4,7 @@ import prisma from '../lib/prisma.js';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth.js';
 import { sendEmail, emailTemplates } from '../lib/emailService.js';
 import { io } from '../index.js';
-import { engagementAccessWhereForUser } from '../lib/engagementAccess.js';
+import { engagementAccessWhereForUser, requireEngagementAccess } from '../lib/engagementAccess.js';
 import logger from '../lib/logger.js';
 import { clientStageLabel, notifyClientPortalUsers } from '../lib/clientScope.js';
 import { postEngagementChatMessage } from '../lib/engagementChat.js';
@@ -338,6 +338,7 @@ router.get('/board', async (req: AuthRequest, res: Response): Promise<void> => {
 /** GET /api/engagement-stages/:id/history */
 router.get('/:id/history', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    if (!(await requireEngagementAccess(req, res, String(req.params.id)))) return;
     const history = await prisma.engagementStageHistory.findMany({
       where: { engagementId: String(req.params.id), engagement: { firmId: req.user!.firmId! } },
       include: { actor: { select: { id: true, firstName: true, lastName: true } } },
@@ -367,9 +368,10 @@ router.post(
   try {
     const body = moveSchema.parse(req.body);
     const eng = await prisma.engagement.findFirst({
-      where: { id: String(req.params.id), firmId: req.user!.firmId! },
+      where: { id: String(req.params.id), firmId: req.user!.firmId ?? '__none__' },
     });
     if (!eng) { res.status(404).json({ error: 'Engagement not found' }); return; }
+    if (!(await requireEngagementAccess(req, res, eng.id))) return;
     const client = await prisma.client.findUnique({
       where: { id: eng.clientId },
       include: { firm: true },
@@ -409,19 +411,40 @@ router.post(
       }
     }
 
-    // Checklist / UDIN / document gates are warnings. Role gates above still block.
+    if (body.udin && !['Partner', 'Admin'].includes(req.user!.role)) {
+      res.status(403).json({ error: 'Only a Partner or Admin can record a UDIN' });
+      return;
+    }
+    const isFiling = toCode === 'FILED' || toCode === 'FILING';
+    if (!isFiling && (body.filingReferenceNo || body.filingAcknowledgmentNo)) {
+      res.status(400).json({ error: 'Filing references can only be recorded at filing' });
+      return;
+    }
+    if (isFiling) {
+      const gate = await checkWorkflowGating(eng.id, { ...eng, udin: body.udin || eng.udin }, toCode, templateId);
+      if (!gate.allowed) {
+        res.status(409).json({ error: 'Filing prerequisites are incomplete', blockers: gate.blockers });
+        return;
+      }
+    }
+
     const storedStage = stageCodeForStorage(toCode, templateId);
     const data: Record<string, unknown> = { currentStage: storedStage };
     if (body.udin) data.udin = body.udin;
     if (body.filingReferenceNo) data.filingReferenceNo = body.filingReferenceNo;
     if (body.filingAcknowledgmentNo) data.filingAcknowledgmentNo = body.filingAcknowledgmentNo;
-    if (toCode === 'FILED' || toCode === 'FILING') data.filedAt = new Date();
+    if (isFiling) data.filedAt = new Date();
     if (toCode === 'ARCHIVED' || toCode === 'BILLING') {
       if (toCode === 'ARCHIVED') data.archivedAt = new Date();
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      const e = await tx.engagement.update({ where: { id: eng.id }, data });
+      const move = await tx.engagement.updateMany({
+        where: { id: eng.id, firmId: eng.firmId, currentStage: eng.currentStage },
+        data,
+      });
+      if (!move.count) return null;
+      const e = await tx.engagement.findUniqueOrThrow({ where: { id: eng.id } });
       await tx.engagementStageHistory.create({
         data: {
           engagementId: eng.id,
@@ -445,6 +468,11 @@ router.post(
       }
       return e;
     });
+
+    if (!updated) {
+      res.status(409).json({ error: 'Engagement stage changed. Refresh and try again.' });
+      return;
+    }
 
     await prisma.clientStopwatch.updateMany({
       where: { engagementId: eng.id },
@@ -585,12 +613,13 @@ async function checkStageGating(
 router.get('/:id/workflow', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const eng = await prisma.engagement.findFirst({
-      where: { id: String(req.params.id), firmId: req.user!.firmId! },
+      where: { id: String(req.params.id), firmId: req.user!.firmId ?? '__none__' },
     });
     if (!eng) {
       res.status(404).json({ error: 'Engagement not found' });
       return;
     }
+    if (!(await requireEngagementAccess(req, res, eng.id))) return;
     const meta = getEngagementWorkflowMeta(eng);
     res.json(meta);
   } catch (err) {
@@ -608,7 +637,7 @@ router.get('/:id/can-move', async (req: AuthRequest, res: Response): Promise<voi
     }
 
     const eng = await prisma.engagement.findFirst({
-      where: { id: String(req.params.id), firmId: req.user!.firmId! },
+      where: { id: String(req.params.id), firmId: req.user!.firmId ?? '__none__' },
     });
     if (!eng) {
       res.status(404).json({ error: 'Engagement not found' });
@@ -640,7 +669,8 @@ router.get('/:id/can-move', async (req: AuthRequest, res: Response): Promise<voi
         toCode,
         templateId
       );
-    const gatingResult = isRevert
+    if (!(await requireEngagementAccess(req, res, eng.id))) return;
+    const gatingResult = isRevert && !['FILED', 'FILING'].includes(toCode)
       ? { allowed: true, blockers: [] as string[] }
       : await checkWorkflowGating(eng.id, eng, toCode, templateId);
 
@@ -649,9 +679,12 @@ router.get('/:id/can-move', async (req: AuthRequest, res: Response): Promise<voi
       : [`Your grade cannot move engagements to "${stepDef.label}".`];
 
     res.json({
-      allowed: roleAllowed,
-      blockers: roleBlockers,
-      warnings: gatingResult.blockers,
+      allowed: roleAllowed && (!['FILED', 'FILING'].includes(toCode) || gatingResult.allowed),
+      blockers: [
+        ...roleBlockers,
+        ...(['FILED', 'FILING'].includes(toCode) ? gatingResult.blockers : []),
+      ],
+      warnings: ['FILED', 'FILING'].includes(toCode) ? [] : gatingResult.blockers,
       currentStage: eng.currentStage,
       toStage: stepDef.label,
       isRevert,

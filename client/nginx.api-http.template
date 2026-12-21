@@ -1,7 +1,12 @@
 # API-only vhost (HTTP) — used when DOMAIN/certs not ready yet, or alongside HTTP app
 # Variable: ${API_DOMAIN} e.g. api.auditiq.mkdandeker.com
 
-log_format auditiq_api_http_path '$remote_addr [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent';
+map $uri $auditiq_api_http_path_uri {
+    ~*^/(?:api/document-shares/(?:access|info)|shared)(?:/|$) /redacted-share-link;
+    default $uri;
+}
+
+log_format auditiq_api_http_path '$remote_addr [$time_local] "$request_method $auditiq_api_http_path_uri $server_protocol" $status $body_bytes_sent';
 
 map $http_upgrade $connection_upgrade {
     default upgrade;

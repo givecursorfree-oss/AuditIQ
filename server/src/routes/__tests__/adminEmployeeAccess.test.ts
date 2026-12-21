@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import jwt from 'jsonwebtoken';
+import { issueAccessToken } from '../../lib/sessionCookies.js';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 const { prisma } = vi.hoisted(() => ({
@@ -37,13 +37,13 @@ beforeEach(() => {
     firmId: id === 'other-firm' ? 'another-firm' : 'firm',
   }));
   prisma.user.update.mockResolvedValue({ id: 'employee', isActive: false });
-  prisma.role.findUnique.mockResolvedValue({ name: 'Partner' });
+  prisma.role.findUnique.mockResolvedValue({ name: 'Partner', isActive: true, firmSettings: [] });
 });
 
 function update(actor: string, target: string, body: object) {
   return fetch(`${base}/users/${target}`, {
     method: 'PUT',
-    headers: { Authorization: `Bearer ${jwt.sign({ id: actor }, 'test-key')}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${issueAccessToken(actor)}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
 }

@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { authenticate, AuthRequest } from '../middleware/auth.js';
+import { requireEngagementAccess } from '../lib/engagementAccess.js';
 import logger from '../lib/logger.js';
 import { notifyClientPortalUsers } from '../lib/clientScope.js';
 import { postEngagementChatMessage } from '../lib/engagementChat.js';
@@ -92,6 +93,7 @@ router.get('/:engagementId', async (req: AuthRequest, res: Response): Promise<vo
       res.status(404).json({ error: 'Engagement not found' });
       return;
     }
+    if (!(await requireEngagementAccess(req, res, eng.id))) return;
 
     const items = await prisma.dataChecklistItem.findMany({
       where: { engagementId },
@@ -156,6 +158,7 @@ router.post('/:engagementId', async (req: AuthRequest, res: Response): Promise<v
       res.status(404).json({ error: 'Engagement not found' });
       return;
     }
+    if (!(await requireEngagementAccess(req, res, eng.id))) return;
     const item = await prisma.dataChecklistItem.create({
       data: {
         engagementId: eng.id,
@@ -186,6 +189,7 @@ router.patch('/item/:id', async (req: AuthRequest, res: Response): Promise<void>
       res.status(404).json({ error: 'Item not found' });
       return;
     }
+    if (!(await requireEngagementAccess(req, res, existing.engagementId))) return;
     const data: Record<string, unknown> = { ...body };
     if (body.status === 'Received' && existing.status !== 'Received') {
       data.receivedAt = new Date();
@@ -218,6 +222,7 @@ router.post('/item/:id/message-client', async (req: AuthRequest, res: Response):
       res.status(404).json({ error: 'Item not found' });
       return;
     }
+    if (!(await requireEngagementAccess(req, res, item.engagementId))) return;
 
     const sender = await prisma.user.findUnique({
       where: { id: req.user!.id },
@@ -267,6 +272,7 @@ router.post('/item/:id/request-revision', async (req: AuthRequest, res: Response
       res.status(404).json({ error: 'Item not found' });
       return;
     }
+    if (!(await requireEngagementAccess(req, res, item.engagementId))) return;
 
     await prisma.dataChecklistItem.update({
       where: { id: item.id },
@@ -322,6 +328,7 @@ router.post('/item/:id/import-to-library', async (req: AuthRequest, res: Respons
       res.status(404).json({ error: 'Item not found' });
       return;
     }
+    if (!(await requireEngagementAccess(req, res, item.engagementId))) return;
 
     let documentId = item.documentId;
     if (!documentId) {
@@ -378,6 +385,7 @@ router.delete('/item/:id', async (req: AuthRequest, res: Response): Promise<void
       res.status(404).json({ error: 'Item not found' });
       return;
     }
+    if (!(await requireEngagementAccess(req, res, existing.engagementId))) return;
     await prisma.dataChecklistItem.delete({ where: { id: existing.id } });
     res.json({ ok: true });
   } catch (err) {

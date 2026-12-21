@@ -1,8 +1,30 @@
 import type { Response } from 'express';
+import jwt from 'jsonwebtoken';
 import { getEnv, needsCrossSiteCookies } from './env.js';
 
 const ACCESS_COOKIE = 'auditiq_token';
 const REFRESH_COOKIE = 'auditiq_refresh';
+const ACCESS_TOKEN_AUDIENCE = 'auditiq-access';
+
+export function issueAccessToken(userId: string): string {
+  return jwt.sign({ id: userId }, getEnv().JWT_SECRET, {
+    algorithm: 'HS256',
+    audience: ACCESS_TOKEN_AUDIENCE,
+    expiresIn: '15m',
+  });
+}
+
+export function verifyAccessToken(token: string): { id: string } {
+  const claims = jwt.verify(token, getEnv().JWT_SECRET, {
+    algorithms: ['HS256'],
+    audience: ACCESS_TOKEN_AUDIENCE,
+  });
+  if (typeof claims === 'string' || typeof claims.id !== 'string' || !claims.id ||
+      typeof claims.exp !== 'number' || claims.scope !== undefined || claims.typ !== undefined) {
+    throw new Error('Invalid access token');
+  }
+  return { id: claims.id };
+}
 
 /** Writes httpOnly access (+ optional refresh) cookies for the SPA. */
 export function setTokensCookie(res: Response, accessToken: string, refreshToken?: string): void {

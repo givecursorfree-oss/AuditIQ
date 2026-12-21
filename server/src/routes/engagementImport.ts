@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import { FINANCIAL_YEAR_PATTERN } from '../lib/folderProvisioner.js';
 import { authenticate, authorize, type AuthRequest } from '../middleware/auth.js';
 import {
   buildEngagementImportTemplateBuffer,
@@ -29,7 +30,7 @@ const stagedRowSchema = z.object({
   clientName: z.string(),
   title: z.string(),
   type: z.string(),
-  financialYear: z.string(),
+  financialYear: z.string().trim().regex(FINANCIAL_YEAR_PATTERN),
   partnerEmail: z.string(),
   managerEmail: z.string(),
   articleEmail: z.string().optional(),

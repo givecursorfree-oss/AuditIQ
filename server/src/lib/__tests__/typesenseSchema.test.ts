@@ -5,6 +5,7 @@ describe('buildCollectionSchema', () => {
 
   afterEach(() => {
     process.env = { ...originalEnv };
+    vi.unstubAllGlobals();
     vi.resetModules();
   });
 
@@ -33,5 +34,55 @@ describe('buildCollectionSchema', () => {
     const { buildCollectionSchema } = await import('../typesense.js');
     const schema = buildCollectionSchema('firm-uuid-1234');
     expect(schema.fields.some((f) => f.name === 'embedding')).toBe(false);
+  });
+});
+
+describe('Typesense index fallback', () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = originalEnv;
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('creates a keyword index when the configured model fails', async () => {
+    process.env = {
+      ...originalEnv,
+      SEMANTIC_SEARCH_ENABLED: 'true',
+      DATABASE_URL: 'mysql://root@localhost:3306/auditiq',
+      JWT_SECRET: 'test-jwt-secret-at-least-32-characters-long',
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response('Model not found', { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ fields: [{ name: 'content' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { ensureCollection, firmHasEmbeddings } = await import('../typesense.js');
+    expect(await ensureCollection('firm')).toEqual({ ready: true, created: true });
+    expect(firmHasEmbeddings('firm')).toBe(false);
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).fields).not.toContainEqual(
+      expect.objectContaining({ name: 'embedding' }),
+    );
+  });
+
+  it('preserves the existing keyword index when an in-place embedding upgrade fails', async () => {
+    process.env = {
+      ...originalEnv,
+      SEMANTIC_SEARCH_ENABLED: 'true',
+      DATABASE_URL: 'mysql://root@localhost:3306/auditiq',
+      JWT_SECRET: 'test-jwt-secret-at-least-32-characters-long',
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ fields: [{ name: 'content' }] }))
+      .mockResolvedValueOnce(new Response('Model not found', { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { ensureCollection, firmHasEmbeddings } = await import('../typesense.js');
+    expect(await ensureCollection('firm', true)).toEqual({ ready: true, created: false });
+    expect(firmHasEmbeddings('firm')).toBe(false);
+    expect(fetchMock.mock.calls.map(([, options]) => options.method)).toEqual([undefined, 'PATCH']);
   });
 });

@@ -1,5 +1,5 @@
 import { getEnv } from './env.js';
-import { getEmbeddingModelName, isSemanticSearchEnabled } from './typesense.js';
+import { firmHasEmbeddings, getEmbeddingModelName, isSemanticSearchEnabled } from './typesense.js';
 import { isPaddleOcrReachable } from './paddleOcr.js';
 
 export type SearchServicesStatus = {
@@ -69,6 +69,12 @@ export async function getSearchServicesStatus(): Promise<SearchServicesStatus> {
   };
   cached = { at: Date.now(), status };
   return status;
+}
+
+export async function getFirmSearchServicesStatus(firmId: string): Promise<SearchServicesStatus> {
+  const status = await getSearchServicesStatus();
+  if (status.mode !== 'hybrid' || firmHasEmbeddings(firmId)) return status;
+  return { ...status, semantic: 'unavailable', mode: 'keyword' };
 }
 
 export async function isTypesenseReachable(): Promise<boolean> {

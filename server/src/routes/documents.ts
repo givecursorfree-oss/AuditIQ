@@ -13,7 +13,7 @@ import { isFirmLeadershipRole } from '../lib/permissions.js';
 import { requireEngagementAccess } from '../lib/engagementAccess.js';
 import { enqueueDocumentIndex, removeDocumentFromIndex } from '../lib/documentIndexer.js';
 import { ocrPdf } from '../lib/ocrService.js';
-import { validateUploadOrRemove } from '../lib/fileSignature.js';
+import { discardUncommittedUpload, validateUploadOrRemove } from '../lib/fileSignature.js';
 
 const router = Router();
 router.use(authenticate);
@@ -127,6 +127,7 @@ router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {
 
 // POST /api/documents/upload
 router.post('/upload', upload.single('file'), async (req: AuthRequest, res: Response): Promise<void> => {
+  let committed = false;
   try {
     if (!req.file) {
       res.status(400).json({ error: 'No file uploaded' });
@@ -207,6 +208,7 @@ router.post('/upload', upload.single('file'), async (req: AuthRequest, res: Resp
       select: documentListSelect,
     });
 
+    committed = true;
     enqueueDocumentIndex(document.id);
 
     if (engagementId) {
@@ -224,6 +226,8 @@ router.post('/upload', upload.single('file'), async (req: AuthRequest, res: Resp
   } catch (err) {
     logger.error('Upload error', { error: (err as Error).message });
     res.status(500).json({ error: 'Failed to upload document' });
+  } finally {
+    if (!committed) await discardUncommittedUpload(req.file?.path);
   }
 });
 
@@ -353,7 +357,9 @@ router.get('/:id/download', async (req: AuthRequest, res: Response): Promise<voi
 // DELETE /api/documents/:id
 router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const doc = await prisma.document.findUnique({ where: { id: String(req.params.id) } });
+    const doc = await prisma.document.findFirst({
+      where: { id: String(req.params.id), firmId: req.user!.firmId ?? '__none__' },
+    });
     if (!doc) {
       res.status(404).json({ error: 'Document not found' });
       return;
@@ -365,7 +371,13 @@ router.delete('/:id', async (req: AuthRequest, res: Response): Promise<void> => 
       return;
     }
 
-    await prisma.document.delete({ where: { id: doc.id } });
+    const deleted = await prisma.document.deleteMany({
+      where: { id: doc.id, firmId: doc.firmId, uploadedById: doc.uploadedById, storagePath: doc.storagePath },
+    });
+    if (!deleted.count) {
+      res.status(404).json({ error: 'Document not found' });
+      return;
+    }
     if (doc.storagePath && fs.existsSync(doc.storagePath)) {
       fs.unlinkSync(doc.storagePath);
     }

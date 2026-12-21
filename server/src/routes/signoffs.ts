@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../index.js';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth.js';
 import logger from '../lib/logger.js';
+import { canSignAs, requireEngagementAccess } from '../lib/engagementAccess.js';
 
 const router = Router();
 router.use(authenticate);
@@ -29,6 +30,18 @@ function firmScopeFilter(firmId: string) {
     { engagement: { firmId } },
     { workpaper: { engagement: { firmId } } },
   ];
+}
+
+async function requireSignOffAuthority(req: AuthRequest, res: Response, engagementId: string, type: string) {
+  if (!(await requireEngagementAccess(req, res, engagementId))) return false;
+  const engagement = await prisma.engagement.findUnique({
+    where: { id: engagementId },
+    select: { partnerInChargeId: true },
+  });
+  const { role, id } = req.user!;
+  if (engagement && canSignAs(role, id, type, engagement.partnerInChargeId)) return true;
+  res.status(403).json({ error: 'You are not authorized to sign in this capacity' });
+  return false;
 }
 
 // GET /api/signoffs?engagementId=xxx or ?workpaperId=xxx
@@ -63,31 +76,23 @@ router.post('/', async (req: AuthRequest, res: Response): Promise<void> => {
     const firmId = requireFirmId(req, res);
     if (!firmId) return;
     const data = signOffSchema.parse(req.body);
-    if (!data.workpaperId && !data.engagementId) {
-      res.status(400).json({ error: 'workpaperId or engagementId is required' });
+    if (Boolean(data.workpaperId) === Boolean(data.engagementId)) {
+      res.status(400).json({ error: 'Provide exactly one workpaperId or engagementId' });
       return;
     }
 
-    if (data.workpaperId) {
-      const workpaper = await prisma.workpaper.findFirst({
-        where: { id: data.workpaperId, engagement: { firmId } },
-        select: { id: true },
-      });
-      if (!workpaper) {
-        res.status(404).json({ error: 'Workpaper not found' });
-        return;
-      }
+    const workpaper = data.workpaperId
+      ? await prisma.workpaper.findFirst({
+          where: { id: data.workpaperId, engagement: { firmId } },
+          select: { engagementId: true },
+        })
+      : null;
+    const engagementId = data.workpaperId ? workpaper?.engagementId : data.engagementId;
+    if (!engagementId) {
+      res.status(404).json({ error: 'Sign-off target not found' });
+      return;
     }
-    if (data.engagementId) {
-      const engagement = await prisma.engagement.findFirst({
-        where: { id: data.engagementId, firmId },
-        select: { id: true },
-      });
-      if (!engagement) {
-        res.status(404).json({ error: 'Engagement not found' });
-        return;
-      }
-    }
+    if (!(await requireEngagementAccess(req, res, engagementId))) return;
 
     const signoff = await prisma.signOff.create({
       data: {
@@ -123,25 +128,39 @@ router.patch('/:id', authorize('Partner', 'Admin', 'Manager'), async (req: AuthR
 
     const existing = await prisma.signOff.findFirst({
       where: { id: req.params.id, OR: firmScopeFilter(firmId) },
-      select: { id: true },
+      select: { id: true, type: true, engagementId: true, workpaper: { select: { engagementId: true } } },
     });
     if (!existing) {
       res.status(404).json({ error: 'Sign-off not found' });
       return;
     }
 
-    const signoff = await prisma.signOff.update({
-      where: { id: existing.id },
+    const engagementId = existing.workpaper?.engagementId ?? existing.engagementId;
+    if (!engagementId || (existing.engagementId && existing.workpaper?.engagementId &&
+        existing.engagementId !== existing.workpaper.engagementId)) {
+      res.status(409).json({ error: 'Sign-off has an invalid engagement association' });
+      return;
+    }
+    if (!(await requireSignOffAuthority(req, res, engagementId, existing.type))) return;
+
+    const signoff = await prisma.signOff.updateMany({
+      where: { id: existing.id, status: 'Pending', OR: firmScopeFilter(firmId) },
       data: {
         status,
         comments: comments || undefined,
         signedAt: status === 'Approved' ? new Date() : null,
-      },
-      include: {
-        user: { select: { firstName: true, lastName: true, initials: true, role: true } },
+        userId: req.user!.id,
       },
     });
-    res.json(signoff);
+    if (!signoff.count) {
+      res.status(409).json({ error: 'Sign-off has already been decided' });
+      return;
+    }
+    const decided = await prisma.signOff.findUnique({
+      where: { id: existing.id },
+      include: { user: { select: { firstName: true, lastName: true, initials: true, role: true } } },
+    });
+    res.json(decided);
   } catch (err) {
     logger.error('Update signoff error', { error: (err as Error).message });
     res.status(500).json({ error: 'Failed to update signoff' });

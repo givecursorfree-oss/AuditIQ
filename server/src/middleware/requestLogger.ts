@@ -21,7 +21,8 @@ export function requestLogger(req: Request, res: Response, next: NextFunction) {
     const logData = {
       requestId,
       method: req.method,
-      url: req.originalUrl.split('?', 1)[0],
+      url: req.originalUrl.split('?', 1)[0]
+        .replace(/^(\/api\/document-shares\/(?:access|info)|\/shared)\/.*$/i, '$1/[redacted]'),
       status: res.statusCode,
       duration: `${duration}ms`,
       ip: req.ip,

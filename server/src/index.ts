@@ -5,7 +5,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
-import jwt from 'jsonwebtoken';
+import { verifyAccessToken } from './lib/sessionCookies.js';
 import dotenv from 'dotenv';
 import prisma from './lib/prisma.js';
 import logger from './lib/logger.js';
@@ -95,47 +95,29 @@ const io = new Server(httpServer, {
 
 type SocketUser = NonNullable<AuthRequest['user']>;
 
-function parseSocketToken(socket: Socket): SocketUser | null {
-  const authToken = socket.handshake.auth?.token as string | undefined;
-  const header = socket.handshake.headers.authorization;
-  const bearer = header?.startsWith('Bearer ') ? header.slice(7) : null;
-  const cookieHeader = socket.handshake.headers.cookie || '';
-  const cookieMatch = cookieHeader.match(/(?:^|;\s*)auditiq_token=([^;]+)/);
-  const token = authToken || bearer || (cookieMatch ? decodeURIComponent(cookieMatch[1]) : null);
-  if (!token) return null;
-  try {
-    return jwt.verify(token, env.JWT_SECRET) as SocketUser;
-  } catch {
-    return null;
-  }
-}
-
 io.use(async (socket, next) => {
-  const user = parseSocketToken(socket);
-  if (!user) {
-    next(new Error('Authentication required'));
-    return;
-  }
-  // JWT alone isn't enough — a deactivated user could hold a valid token
-  // for up to 15 minutes. Verify the account is still active.
   try {
-    const dbUser = await prisma.user.findUnique({
-      where: { id: user.id },
-      select: { isActive: true, mustChangePassword: true },
+    const authToken = socket.handshake.auth?.token;
+    const header = socket.handshake.headers.authorization;
+    const bearer = header?.startsWith('Bearer ') ? header.slice(7) : null;
+    const cookieHeader = socket.handshake.headers.cookie || '';
+    const cookieMatch = cookieHeader.match(/(?:^|;\s*)auditiq_token=([^;]+)/);
+    const token = typeof authToken === 'string' && authToken
+      ? authToken
+      : bearer || (cookieMatch ? decodeURIComponent(cookieMatch[1]) : null);
+    if (!token) return next(new Error('Authentication required'));
+
+    const { id } = verifyAccessToken(token);
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, role: true, firmId: true, isActive: true, mustChangePassword: true },
     });
-    if (!dbUser?.isActive) {
-      next(new Error('Account disabled'));
-      return;
-    }
-    if (dbUser.mustChangePassword) {
-      next(new Error('Password change required'));
-      return;
-    }
+    if (!user?.isActive) return next(new Error('Authentication failed'));
+    if (user.mustChangePassword) return next(new Error('Password change required'));
+    socket.data.user = user;
   } catch {
-    next(new Error('Authentication failed'));
-    return;
+    return next(new Error('Authentication failed'));
   }
-  socket.data.user = user;
   next();
 });
 
@@ -249,11 +231,10 @@ function generalRateLimitKey(req: express.Request): string {
   const bearer = header?.startsWith('Bearer ') ? header.slice(7) : null;
   const cookieToken = (req as express.Request & { cookies?: Record<string, string> }).cookies
     ?.auditiq_token;
-  const token = bearer || cookieToken || null;
+  const token = cookieToken || bearer;
   if (token) {
     try {
-      const payload = jwt.decode(token) as { id?: string } | null;
-      if (payload?.id) return `user:${payload.id}`;
+      return `user:${verifyAccessToken(token).id}`;
     } catch {
       /* fall through to IP */
     }
@@ -466,11 +447,6 @@ httpServer.listen(PORT, () => {
 });
 
 async function initSemanticSearch(): Promise<void> {
-  const { getEnv } = await import('./lib/env.js');
-  if (!getEnv().SEMANTIC_SEARCH_ENABLED) {
-    logger.info('Semantic search: disabled — using MySQL fallback');
-    return;
-  }
   const maxAttempts = 12;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -483,15 +459,10 @@ async function initSemanticSearch(): Promise<void> {
       const { migrateAllFirmCollections } = await import('./lib/typesense.js');
       const { reindexFirmDocuments } = await import('./lib/documentIndexer.js');
       const firms = await prisma.firm.findMany({ select: { id: true } });
-      const upgraded = await migrateAllFirmCollections(firms.map((f) => f.id));
-      for (const firmId of upgraded) {
+      const created = await migrateAllFirmCollections(firms.map((f) => f.id));
+      for (const firmId of created) {
         const count = await reindexFirmDocuments(firmId);
-        logger.info('Semantic search: re-queued firm documents after index upgrade', { firmId, count });
-      }
-      if (upgraded.length > 0) {
-        logger.info(`Semantic search: upgraded ${upgraded.length} firm collection(s) to hybrid embeddings`);
-      } else {
-        logger.info('Semantic search: Typesense reachable');
+        logger.info('Semantic search: re-queued firm documents for a new Typesense collection', { firmId, count });
       }
       return;
     } catch (err) {

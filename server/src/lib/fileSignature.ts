@@ -85,6 +85,17 @@ export function validateFileSignature(storagePath: string, originalName: string)
   return validateBufferSignature(head, originalName);
 }
 
+export async function discardUncommittedUpload(storagePath: string | undefined): Promise<void> {
+  if (!storagePath) return;
+  try {
+    await fs.promises.unlink(storagePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      logger.error('Uncommitted upload cleanup failed', { error: (error as Error).message });
+    }
+  }
+}
+
 /** Validate and delete the file when invalid. Returns error message or null. */
 export function validateUploadOrRemove(storagePath: string, originalName: string): string | null {
   const error = validateFileSignature(storagePath, originalName);

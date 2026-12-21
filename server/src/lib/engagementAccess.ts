@@ -288,3 +288,9 @@ export async function getEngagementTeamMemberIds(engagementId: string): Promise<
 }
 
 export { assignedEngagementWhere, hasFirmWideEngagementAccess };
+
+export function canSignAs(role: string, userId: string, type: string, partnerId: string | null): boolean {
+  if (type === 'Partner') return role === 'Partner' && (!partnerId || userId === partnerId);
+  if (type === 'Manager') return ['Manager', 'Partner', 'Admin'].includes(role);
+  return type === 'Preparer' && ['Intern', 'Staff', 'Manager', 'Partner', 'Admin'].includes(role);
+}

@@ -279,7 +279,9 @@ export default function Engagements() {
                             </div>
                             <div className="flex items-center gap-2">
                               <ApprovalStatusBadge status={s.status} />
-                              {s.status === 'Pending' && ['Partner', 'Manager'].includes(user?.role || '') && (
+                              {s.status === 'Pending' && (s.type === 'Partner'
+                                ? user?.role === 'Partner'
+                                : ['Partner', 'Admin', 'Manager'].includes(user?.role || '')) && (
                                 <div className="flex gap-1">
                                   <Button type="button" size="sm" variant="success" onClick={() => handleSignoffAction(s.id, 'Approved')}>Approve</Button>
                                   <Button type="button" size="sm" variant="destructive" onClick={() => handleSignoffAction(s.id, 'Rejected')}>Reject</Button>
