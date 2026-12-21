@@ -33,7 +33,7 @@ services:
       TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:?Set a private Typesense key in .env.kvm2}
     volumes:
       - typesense_kvm2_data:/data
-    mem_limit: 1024m
+    mem_limit: 2048m
     cpus: 0.75
 
   tika:

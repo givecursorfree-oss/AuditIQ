@@ -2,7 +2,7 @@
 
 ## 8 GB VPS (Hostinger KVM 2) — use this now
 
-The 8 GB stack runs Tika, PaddleOCR and a private 1 GB Typesense keyword index with MySQL fallback. Embeddings are disabled. Set `TYPESENSE_API_KEY` in `.env.kvm2` using a new value from `openssl rand -hex 32`.
+The 8 GB stack runs Tika, PaddleOCR and a private 2 GB Typesense keyword index with MySQL fallback. Embeddings are disabled. Set `TYPESENSE_API_KEY` in `.env.kvm2` using a new value from `openssl rand -hex 32`.
 
 ```bash
 cp .env.kvm2.example .env.kvm2
