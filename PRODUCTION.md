@@ -1,6 +1,6 @@
-# AuditIQ — Production deployment (CA firm VPS)
+# AuditIQ â€” Production deployment (CA firm VPS)
 
-## 8 GB VPS (Hostinger KVM 2) — use this now
+## 8 GB VPS (Hostinger KVM 2) â€” use this now
 
 The 8 GB stack runs Tika, PaddleOCR and a private 2 GB Typesense keyword index with MySQL fallback. Embeddings are disabled. Set `TYPESENSE_API_KEY` in `.env.kvm2` using a new value from `openssl rand -hex 32`.
 
@@ -15,7 +15,7 @@ docker compose -f docker-compose.kvm2.yml --env-file .env.kvm2 up -d --build
 
 Or from repo root: `npm run docker:up:kvm2`
 
-GitHub **Deploy** workflow is **manual only** (Actions → Deploy → Run workflow). Pushing to `main` does **not** update the VPS until you run that workflow.
+GitHub **Deploy** workflow is **manual only** (Actions â†’ Deploy â†’ Run workflow). Pushing to `main` does **not** update the VPS until you run that workflow.
 
 When you have **16 GB+**, you can switch to full `docker-compose.yml` (Typesense + Tika).
 
@@ -31,7 +31,7 @@ bash scripts/vps-api-only.sh
 
 ## Required environment variables
 
-### kvm2 (8 GB) — copy `.env.kvm2.example` → `.env.kvm2`
+### kvm2 (8 GB) â€” copy `.env.kvm2.example` â†’ `.env.kvm2`
 
 | Variable | Notes |
 |----------|--------|
@@ -49,7 +49,7 @@ bash scripts/vps-api-only.sh
 | `SMTP_FROM` | Verified sender address on the firm domain |
 | `API_PUBLIC_URL` | Public API origin for leave Approve/Reject email buttons, e.g. `https://api.mkdandeker.com` (compose defaults this if unset) |
 
-### Full stack (16 GB+) — copy `.env.example` → `.env`
+### Full stack (16 GB+) â€” copy `.env.example` â†’ `.env`
 
 Also set `TYPESENSE_API_KEY` (not the dev default), `COPILOT_ENABLED=false` unless accepted.
 
@@ -64,7 +64,7 @@ docker compose up -d
 
 The **server** container runs `prisma migrate deploy` on start automatically.
 
-Provision the initial administrator from the API container using `node scripts/bootstrap-admin.mjs`. Supply a unique `BOOTSTRAP_ADMIN_PASSWORD` through the deployment’s secret environment and set `BOOTSTRAP_ADMIN_EMAIL` to the administrator’s address. After setup, create users in **Settings → Admin**.
+Provision the initial administrator from the API container using `node scripts/bootstrap-admin.mjs`. Supply a unique `BOOTSTRAP_ADMIN_PASSWORD` through the deploymentâ€™s secret environment and set `BOOTSTRAP_ADMIN_EMAIL` to the administratorâ€™s address. After setup, create users in **Settings â†’ Admin**.
 
 ## Prisma on VPS
 
@@ -75,7 +75,7 @@ Provision the initial administrator from the API container using `node scripts/b
 
 ## HTTPS (app + api.mkdandeker.com)
 
-Keep the app on **`auditiq.mkdandeker.com`**. API host is **`api.mkdandeker.com`** (not `app.auditiq…`, not `api.auditiq…`).
+Keep the app on **`auditiq.mkdandeker.com`**. API host is **`api.mkdandeker.com`** (not `app.auditiqâ€¦`, not `api.auditiqâ€¦`).
 
 ### DNS (Hostinger)
 
@@ -96,7 +96,7 @@ chmod +x scripts/enable-https.sh
 Results:
 
 - App: `https://auditiq.mkdandeker.com`
-- API: `https://api.mkdandeker.com` → check `https://api.mkdandeker.com/api/health`
+- API: `https://api.mkdandeker.com` â†’ check `https://api.mkdandeker.com/api/health`
 
 Script writes to `.env.kvm2`: `DOMAIN`, `API_DOMAIN=api.mkdandeker.com`, `CLIENT_URL=https://auditiq.mkdandeker.com`.
 
@@ -104,23 +104,65 @@ Script writes to `.env.kvm2`: `DOMAIN`, `API_DOMAIN=api.mkdandeker.com`, `CLIENT
 docker compose -f docker-compose.kvm2.yml --env-file .env.kvm2 up -d client server
 ```
 
-## Backups
+## Encrypted backups and recovery
 
-```bash
-./scripts/backup.sh
-```
+Before switching cron, install age and rclone on the VPS. Generate a dedicated
+age key pair on a trusted recovery machine with `age-keygen -o recovery.key`.
+Escrow the private key in a separate protected vault with two named custodians.
+Keep only the public age1 recipient on the VPS. Escrow the application vault
+key separately too. Configure a restricted rclone remote in another failure
+domain with versioning, immutable retention and expiry managed off-site.
 
-Creates under `./backups/`:
+Set BACKUP_RECIPIENT and BACKUP_REMOTE (e.g. archive:auditiq), database
+credentials and COMPOSE_PROJECT_NAME in a root-only job environment. Run
+from the matching Compose project with COMPOSE_FILE set for that deployment.
+Verify the actual database service and uploads volume names before cutover.
+The job requires both settings even with --local. It retains encrypted local
+copies for 30 days by default. Inventory and secure existing plaintext archives
+separately. Do not discard them until recovery is verified.
 
-- `auditiq_*.sql.gz` — MySQL
-- `uploads_*.tar.gz` — document files volume
-- `typesense_*.tar.gz` — search index when the volume exists
-
-Cron example (daily 2am):
+Schedule daily at 02:00 in the configured job environment and alert on nonzero
+exit or missing daily archives. Run manually first and verify remote copies.
 
 ```cron
-0 2 * * * cd /opt/auditiq && ./scripts/backup.sh >> /var/log/auditiq-backup.log 2>&1
+0 2 * * * cd /opt/auditiq && bash scripts/backup.sh >> /var/log/auditiq-backup.log 2>&1
 ```
+
+### Monthly restore drill
+
+On the first business day each month the operations lead retrieves one
+timestamped set from off-site storage into a disposable encrypted environment
+without production connections. Verify the database and uploads are present.
+Decrypt each file there using the escrowed key, for example
+`age -d -i recovery.key -o sample.sql.gz auditiq_TIMESTAMP.sql.gz.age`.
+Run `gzip -t sample.sql.gz` and `bash scripts/restore.sh sample.sql.gz`
+against an empty isolated Compose stack only. Restore uploads into its empty
+volume, rebuild search, compare record counts and open sample documents.
+Record results below in the restricted operations register, destroy the test
+environment and escalate failures immediately. Repeat after fixes.
+
+| Date | Operator | Archive timestamp | Counts and document checks | Recovery time | Pass/fail | Ticket and retest |
+| --- | --- | --- | --- | --- | --- | --- |
+
+### Privileged access
+
+On the first business day of January, April, July and October a partner
+reviews all privileged roles, direct grants, service accounts and shared
+access against current responsibilities. Require independent sign-off for
+the reviewer's own access. Remove unjustified grants immediately. Record date,
+reviewer, account, reason, decision, completed changes and evidence privately.
+
+At departure time disable the account and identity provider access immediately,
+revoke sessions, tokens and shares, transfer ownership and rotate shared
+credentials. Verify existing sessions and new logins are denied. Escalate
+any remaining access immediately and record completion with a second reviewer.
+
+Require admins and partners to enroll under Settings → Security and verify
+a fresh login while a second enrolled administrator remains available.
+For device loss verify identity independently, obtain two approvals, revoke
+sessions and use an approved recovery process before re-enrollment. Escalate
+to the application owner if no recovery mechanism is available. Never share
+authenticator seeds or one-time codes.
 
 ## Tests
 
@@ -138,16 +180,19 @@ CI runs authz unit tests on every push.
 - [ ] `ALLOW_STAFF_REGISTRATION=false`
 - [ ] SMTP credentials configured with a verified sender domain
 - [ ] SPF, DKIM, and DMARC configured for the sender domain
-- [ ] Backup cron: `./scripts/backup.sh`
+- [ ] Daily encrypted backup and off-site verification
+- [ ] Monthly restore drill recorded
+- [ ] Quarterly access review and immediate departure revocation recorded
+- [ ] Privileged MFA enrollment verified
 
 ## Document search
 
 - **kvm2 (8 GB):** Search for an indexed filename and check that the API reports Typesense as healthy.
-- **Full stack:** Upload a PDF in **Document Library** → search a word inside the file. Needs Typesense + Tika.
+- **Full stack:** Upload a PDF in **Document Library** â†’ search a word inside the file. Needs Typesense + Tika.
 
 ## Health
 
-`GET /api/health` — check that database, Typesense, Tika and PaddleOCR report `ok`.
+`GET /api/health` â€” check that database, Typesense, Tika and PaddleOCR report `ok`.
 
 ## Google Workspace sign-in and Gmail
 
