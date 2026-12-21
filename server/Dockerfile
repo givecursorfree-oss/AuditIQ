@@ -19,6 +19,11 @@ WORKDIR /app
 
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
+# Playwright's bundled Chromium does not run on Alpine (musl); use the distro build for portal automation.
+RUN apk add --no-cache chromium nss freetype harfbuzz ttf-freefont \
+  && ln -s "$(command -v chromium-browser || command -v chromium)" /usr/local/bin/portal-chromium
+ENV PORTAL_CHROMIUM_PATH=/usr/local/bin/portal-chromium
+
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev
 
@@ -31,7 +36,7 @@ COPY seed-data ./seed-data
 # Git checkouts created with umask 077 can produce root-only runtime files.
 RUN chgrp -R appgroup prisma scripts seed-data dist && chmod -R g+rX prisma scripts seed-data dist
 
-RUN mkdir -p uploads logs && chown -R appuser:appgroup uploads logs
+RUN mkdir -p uploads logs storage && chown -R appuser:appgroup uploads logs storage
 
 COPY docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN chmod +x /app/docker-entrypoint.sh

@@ -1,6 +1,7 @@
 """PaddleOCR sidecar — receipt text extraction for claims (CPU)."""
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 from typing import Any
@@ -8,10 +9,11 @@ from typing import Any
 import numpy as np
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from paddleocr import PaddleOCR
+from PIL import Image
 
 app = FastAPI(title="AuditIQ PaddleOCR", version="1.0.0")
 _ocr: PaddleOCR | None = None
-_captcha_ocr: Any = None
+_captcha_models: list[Any] = []
 DIGITS = "0123456789"
 
 
@@ -85,19 +87,27 @@ async def extract(file: UploadFile = File(...)) -> dict[str, str]:
 
 @app.post("/captcha/gst")
 async def gst_captcha(file: UploadFile = File(...)) -> dict[str, str]:
-    """Pre-fill guess for the GST login CAPTCHA (always 6 digits); empty when unsure."""
-    global _captcha_ocr
+    """Guess for the GST login CAPTCHA (always 6 digits); empty when no model reads all 6."""
     data = await file.read()
     if not data or len(data) > 200_000:
         raise HTTPException(status_code=400, detail="captcha image required (max 200 KB)")
-    if _captcha_ocr is None:
+    if not _captcha_models:
         import ddddocr
 
-        # ponytail: generic model reads ~25-40% of GST captchas; train on storage/gst-captcha labels to improve
-        _captcha_ocr = ddddocr.DdddOcr(show_ad=False, beta=True)
+        # ponytail: generic models answer ~35% of GST captchas, ~2/3 of answers right (40-sample eval);
+        # train a GST-only model on the GST-accepted labels in server/storage/gst-captcha to improve
+        _captcha_models.extend([ddddocr.DdddOcr(show_ad=False, beta=True), ddddocr.DdddOcr(show_ad=False)])
     try:
-        r = _captcha_ocr.classification(data, probability=True)
+        rgb = np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).copy()
     except Exception as exc:
         raise HTTPException(status_code=400, detail="unreadable image") from exc
-    text = digits_from_probs(r["probabilities"], r["charset"])
-    return {"text": text if len(text) == 6 else ""}
+    rgb[(rgb[..., 0] > 140) & (rgb[..., 1] < 110) & (rgb[..., 2] < 110)] = 205  # red strike line
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, "PNG")
+    for model in _captcha_models:
+        for img in (data, buf.getvalue()):
+            r = model.classification(img, probability=True)
+            text = digits_from_probs(r["probabilities"], r["charset"])
+            if len(text) == 6:
+                return {"text": text}
+    return {"text": ""}

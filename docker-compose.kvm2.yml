@@ -70,6 +70,8 @@ services:
       TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:?Set a private Typesense key in .env.kvm2}
       TIKA_URL: http://tika:9998
       PADDLE_OCR_URL: http://paddleocr:8090
+      PORTAL_SYNC_PROVIDER: ${PORTAL_SYNC_PROVIDER:-}
+      PORTAL_AUTOMATION_HEADLESS: "true"
       ALLOW_STAFF_REGISTRATION: ${ALLOW_STAFF_REGISTRATION:-false}
       EXPENSE_SELF_APPROVER_ID: ${EXPENSE_SELF_APPROVER_ID:-}
       SKIP_EMAIL_VERIFICATION: ${SKIP_EMAIL_VERIFICATION:-true}
@@ -80,6 +82,8 @@ services:
     volumes:
       - server_logs:/app/logs
       - document_uploads:/app/uploads
+      - portal_storage:/app/storage
+    shm_size: 256m
     healthcheck:
       test:
         [
@@ -92,7 +96,8 @@ services:
       timeout: 5s
       retries: 12
       start_period: 90s
-    mem_limit: 1024m
+    # Headless Chromium for GST/IT/TRACES automation needs ~300-500 MB on top of the API
+    mem_limit: 1536m
 
   client:
     build: ./client
@@ -124,5 +129,6 @@ volumes:
   mysql_data:
   server_logs:
   document_uploads:
+  portal_storage:
   certbot_conf:
   certbot_www:

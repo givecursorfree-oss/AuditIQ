@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import logger from './logger.js';
-import { solveGstCaptcha } from './paddleOcr.js';
+import { isPaddleOcrReachable, solveGstCaptcha } from './paddleOcr.js';
 import type { PortalCredentials } from './portalSync.js';
 
 export type PortalLoginResult = {
@@ -74,21 +74,28 @@ async function clickFirst(page: import('playwright').Page, selectors: string[]):
 }
 
 const GST_CAPTCHA_URL = /^https:\/\/services\.gst\.gov\.in\/services\/captcha(?:[?#]|$)/;
+const GST_AUTH_URL = /^https:\/\/services\.gst\.gov\.in\/services\/authenticate(?:[?#]|$)/;
+const GST_WRONG_CAPTCHA = 'SWEB_9000';
+const GST_BAD_CREDENTIALS = 'AUTH_9002';
+const GST_MAX_SUBMITS = 3;
+const GST_MAX_REFRESHES = 20;
 
-/** Pre-fills OCR guesses for the operator; returned fn saves the last submitted image + answer as training data. */
-async function assistGstCaptcha(page: import('playwright').Page): Promise<() => void> {
+/** Tracks the shown GST CAPTCHA and saves image + answer to storage/gst-captcha whenever GST accepts the answer. */
+async function watchGstCaptcha(page: import('playwright').Page): Promise<() => Buffer | undefined> {
   let shown: Buffer | undefined;
   let submitted: { png: Buffer; text: string } | undefined;
   page.on('response', async (res) => {
-    if (!GST_CAPTCHA_URL.test(res.url())) return;
-    const png = await res.body().catch(() => undefined);
-    if (!png) return;
-    shown = png;
-    submitted = undefined;
-    const guess = await solveGstCaptcha(png);
-    const field = page.locator('#captcha');
-    if (guess && shown === png && !(await field.inputValue().catch(() => 'x'))) {
-      await field.fill(guess).catch(() => undefined);
+    if (GST_CAPTCHA_URL.test(res.url())) {
+      submitted = undefined;
+      shown = await res.body().catch(() => undefined);
+    } else if (GST_AUTH_URL.test(res.url()) && submitted) {
+      const pair = submitted;
+      submitted = undefined;
+      const body = (await res.json().catch(() => null)) as { errorCode?: string | null } | null;
+      if (!body || body.errorCode === GST_WRONG_CAPTCHA) return;
+      const dir = path.join(process.cwd(), 'storage', 'gst-captcha');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${pair.text}-${Date.now()}.png`), pair.png);
     }
   });
   await page.exposeFunction('gstCaptchaSubmitted', (text: string) => {
@@ -97,15 +104,44 @@ async function assistGstCaptcha(page: import('playwright').Page): Promise<() => 
   await page.evaluate(
     "document.addEventListener('submit', () => window.gstCaptchaSubmitted(document.getElementById('captcha')?.value ?? ''), true)"
   );
-  return () => {
-    if (!submitted) return;
-    const dir = path.join(process.cwd(), 'storage', 'gst-captcha');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${submitted.text}-${Date.now()}.png`), submitted.png);
-  };
+  return () => shown;
 }
 
-async function manualGstLogin(
+/**
+ * Refreshes until OCR reads 6 digits, submits, and retries only on a wrong CAPTCHA.
+ * Returns GST's errorCode ('' = CAPTCHA accepted, no error) or null when unsolved.
+ */
+async function autoSolveGstCaptcha(
+  page: import('playwright').Page, shown: () => Buffer | undefined
+): Promise<string | null> {
+  const nextImage = async (prev: Buffer | undefined) => {
+    for (let i = 0; i < 60 && shown() === prev; i++) await page.waitForTimeout(250);
+    return shown() === prev ? undefined : shown();
+  };
+  let png = shown() ?? (await nextImage(undefined));
+  for (let submits = 0, refreshes = 0; png && submits < GST_MAX_SUBMITS && refreshes <= GST_MAX_REFRESHES; ) {
+    const guess = await solveGstCaptcha(png);
+    if (!guess) {
+      refreshes++;
+      await page.locator('button[ng-click="refreshCaptcha()"]').click();
+      png = await nextImage(png);
+      continue;
+    }
+    submits++;
+    await page.locator('#captcha').fill(guess);
+    const [res] = await Promise.all([
+      page.waitForResponse((r) => GST_AUTH_URL.test(r.url()), { timeout: 30000 }),
+      page.locator('button[type="submit"]').click(),
+    ]);
+    const body = (await res.json().catch(() => null)) as { errorCode?: string | null } | null;
+    if (!body) return 'unexpected response';
+    if (body.errorCode !== GST_WRONG_CAPTCHA) return body.errorCode ?? '';
+    png = await nextImage(png);
+  }
+  return null;
+}
+
+async function gstLogin(
   page: import('playwright').Page, credentials: PortalCredentials
 ): Promise<PortalLoginResult | undefined> {
   if (PORTAL_URLS.GST.dashboardHint.test(page.url())) return;
@@ -114,21 +150,29 @@ async function manualGstLogin(
   }
   const username = page.locator('#username, input[name="username"], input[placeholder*="Username"]').first();
   await username.waitFor({ state: 'visible', timeout: 15000 });
-  if (headless()) {
-    return { portal: 'GST', status: 'captcha_required', message: 'Open GST in a visible browser to complete verification.' };
-  }
-  const saveCaptchaLabel = await assistGstCaptcha(page);
+  const shownCaptcha = await watchGstCaptcha(page);
   await username.fill(credentials.username);
   await page.locator('input[type="password"]:visible').first().fill(credentials.password);
-  // The username reveals the challenge. The operator checks the pre-filled CAPTCHA, submits, and enters any OTP.
+  // The username reveals the CAPTCHA. Never retry credential errors: repeated wrong passwords can lock the account.
+  const code = (await isPaddleOcrReachable()) ? await autoSolveGstCaptcha(page, shownCaptcha) : null;
+  if (code) {
+    return { portal: 'GST', status: 'failed',
+      message: code === GST_BAD_CREDENTIALS ? 'GST rejected the username or password.' : `GST login failed (${code}).` };
+  }
+  if (code === null && headless()) {
+    return { portal: 'GST', status: 'captcha_required', message: 'GST CAPTCHA was not solved automatically. Open GST in a visible browser.' };
+  }
+  // CAPTCHA accepted, or a visible browser where the operator solves it; either way an OTP may follow.
   try {
-    await page.waitForURL(PORTAL_URLS.GST.dashboardHint, { timeout: timeoutMs(), waitUntil: 'domcontentloaded' });
-    saveCaptchaLabel();
+    await page.waitForURL(PORTAL_URLS.GST.dashboardHint, {
+      timeout: headless() ? 20000 : timeoutMs(), waitUntil: 'domcontentloaded',
+    });
   } catch (err) {
     if (!(err instanceof Error) || err.name !== 'TimeoutError') throw err;
     const otp = /\botp\b|one.time password/i.test(await page.locator('body').innerText());
     return { portal: 'GST', status: otp ? 'mfa_required' : 'captcha_required',
-      message: 'GST login timed out. Complete verification and submit in the visible browser.' };
+      message: headless() ? 'GST needs an OTP or manual step. Open GST in a visible browser.'
+        : 'GST login timed out. Complete verification and submit in the visible browser.' };
   }
 }
 
@@ -169,6 +213,7 @@ export async function loginGovernmentPortal(
   const cfg = PORTAL_URLS[credentials.portal];
   const browser = await pw.chromium.launch({
     headless: headless(),
+    executablePath: process.env.PORTAL_CHROMIUM_PATH || undefined,
     args: credentials.portal === 'GST' ? [] : ['--disable-blink-features=AutomationControlled'],
   });
 
@@ -183,7 +228,7 @@ export async function loginGovernmentPortal(
     await page.waitForTimeout(1500);
 
     if (credentials.portal === 'GST') {
-      const pending = await manualGstLogin(page, credentials);
+      const pending = await gstLogin(page, credentials);
       if (pending) return pending;
     } else if (credentials.portal === 'Income_Tax') {
       await fillFirst(page, ['input#panAdhaarUserId', 'input[name="panAdhaarUserId"]', 'input[placeholder*="PAN"]'], credentials.username);
@@ -322,6 +367,7 @@ export async function runWithPortalSession<T>(
   const cfg = PORTAL_URLS[credentials.portal];
   const browser = await pw.chromium.launch({
     headless: headless(),
+    executablePath: process.env.PORTAL_CHROMIUM_PATH || undefined,
     args: credentials.portal === 'GST' ? [] : ['--disable-blink-features=AutomationControlled'],
   });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-IN' });
@@ -337,7 +383,7 @@ export async function runWithPortalSession<T>(
 
     if (!cfg.dashboardHint.test(url) && (credentials.portal === 'GST' || !/logout|sign out|dashboard/i.test(bodyText))) {
       if (credentials.portal === 'GST') {
-        const pending = await manualGstLogin(page, credentials);
+        const pending = await gstLogin(page, credentials);
         if (pending) return pending;
       } else if (credentials.portal === 'Income_Tax') {
         await fillFirst(page, ['input#panAdhaarUserId', 'input[name="panAdhaarUserId"]'], credentials.username);
