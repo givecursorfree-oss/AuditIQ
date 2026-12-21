@@ -150,11 +150,15 @@ async function gstLogin(
   }
   const username = page.locator('#username, input[name="username"], input[placeholder*="Username"]').first();
   await username.waitFor({ state: 'visible', timeout: 15000 });
+  const ocr = await isPaddleOcrReachable();
+  if (!ocr && headless()) {
+    return { portal: 'GST', status: 'captcha_required', message: 'GST CAPTCHA OCR is unavailable. Open GST in a visible browser.' };
+  }
   const shownCaptcha = await watchGstCaptcha(page);
   await username.fill(credentials.username);
   await page.locator('input[type="password"]:visible').first().fill(credentials.password);
   // The username reveals the CAPTCHA. Never retry credential errors: repeated wrong passwords can lock the account.
-  const code = (await isPaddleOcrReachable()) ? await autoSolveGstCaptcha(page, shownCaptcha) : null;
+  const code = ocr ? await autoSolveGstCaptcha(page, shownCaptcha) : null;
   if (code) {
     return { portal: 'GST', status: 'failed',
       message: code === GST_BAD_CREDENTIALS ? 'GST rejected the username or password.' : `GST login failed (${code}).` };
@@ -230,6 +234,7 @@ export async function loginGovernmentPortal(
     if (credentials.portal === 'GST') {
       const pending = await gstLogin(page, credentials);
       if (pending) return pending;
+      return { portal: 'GST', status: 'logged_in', message: 'GST login confirmed.' };
     } else if (credentials.portal === 'Income_Tax') {
       await fillFirst(page, ['input#panAdhaarUserId', 'input[name="panAdhaarUserId"]', 'input[placeholder*="PAN"]'], credentials.username);
       await fillFirst(page, ['input#password', 'input[name="password"]', 'input[type="password"]'], credentials.password);
@@ -371,7 +376,7 @@ export async function runWithPortalSession<T>(
     args: credentials.portal === 'GST' ? [] : ['--disable-blink-features=AutomationControlled'],
   });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-IN' });
-  await loadStoredCookies(context, credentials.clientId, credentials.portal);
+  if (credentials.portal !== 'GST') await loadStoredCookies(context, credentials.clientId, credentials.portal);
   const page = await context.newPage();
 
   try {
@@ -409,7 +414,7 @@ export async function runWithPortalSession<T>(
       return { status: 'failed', portal: credentials.portal, message: 'Login not confirmed.' };
     }
 
-    await saveCookies(context, credentials.clientId, credentials.portal);
+    if (credentials.portal !== 'GST') await saveCookies(context, credentials.clientId, credentials.portal);
     const data = await scrape(page);
     return { status: 'logged_in', portal: credentials.portal, message: 'Scrape complete.', data };
   } catch (err) {
