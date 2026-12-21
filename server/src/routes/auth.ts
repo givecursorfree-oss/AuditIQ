@@ -1,3 +1,4 @@
+import { verifyWorkspaceLogin } from '../lib/googleLogin.js';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -657,10 +658,56 @@ router.post('/consume-portal-handoff', async (req: Request, res: Response): Prom
   }
 });
 
+const googleNonceCookie = 'auditiq_google_nonce';
+
+router.get('/google/config', (_req, res) => {
+  const { GOOGLE_CLIENT_ID: clientId, GOOGLE_WORKSPACE_DOMAIN: domain, NODE_ENV } = getEnv();
+  res.set('Cache-Control', 'no-store');
+  if (!clientId || !domain) { res.json({ enabled: false }); return; }
+  const nonce = generateToken(24);
+  res.cookie(googleNonceCookie, nonce, {
+    httpOnly: true, secure: NODE_ENV === 'production', sameSite: 'lax',
+    path: '/api/auth/login', maxAge: 15 * 60 * 1000,
+  });
+  res.json({ enabled: true, clientId, domain, nonce });
+});
+
+async function completeStaffLogin(req: Request, res: Response, user: LoginUser, google?: { subject: string; email: string }) {
+  if (google) {
+    if (user.role === 'Client' || !user.firmId || user.email.toLowerCase() !== google.email ||
+        (user.googleSubject && user.googleSubject !== google.subject)) {
+      res.status(403).json({ error: 'This Google account cannot be linked.' });
+      return;
+    }
+    if (!user.googleSubject) {
+      await prisma.$transaction(async tx => {
+        const result = await tx.user.updateMany({
+          where: { id: user.id, email: user.email, googleSubject: null, isActive: true, passwordHash: user.passwordHash },
+          data: { googleSubject: google.subject, emailVerified: true },
+        });
+        if (result.count !== 1) throw new Error('Account changed during linking');
+        await tx.auditLog.create({ data: { action: 'GOOGLE_ACCOUNT_LINKED', entity: 'User',
+          entityId: user.id, userId: user.id, ipAddress: clientIp(req) } });
+      });
+    }
+  }
+  await issueSession(req, res, user);
+}
+
 // POST /api/auth/login
 router.post('/login', async (req: Request, res: Response): Promise<void> => {
   try {
-    const data = loginSchema.parse(req.body);
+    const credential = req.body?.googleCredential;
+    const google = typeof credential === 'string' && credential.length < 8192
+      ? await verifyWorkspaceLogin(credential, req.cookies?.[googleNonceCookie]).catch(() => null)
+      : null;
+    if (credential !== undefined && !google) {
+      res.status(401).json({ error: 'Choose your organization Google account or reload the sign-in page.' });
+      return;
+    }
+    const data = google
+      ? { email: google.email, password: z.string().max(256).parse(req.body.password ?? '') }
+      : loginSchema.parse(req.body);
     const email = normalizeEmail(data.email);
 
     let user = await findLoginUser(email);
@@ -695,7 +742,17 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const valid = await bcrypt.compare(data.password, user.passwordHash);
+    if (google && (!user.firmId || user.role === 'Client' ||
+        (user.googleSubject && user.googleSubject !== google.subject))) {
+      res.status(403).json({ error: 'This Google identity does not match the existing staff account.' });
+      return;
+    }
+    if (google && !user.googleSubject && !data.password) {
+      res.json({ linkRequired: true, email: google.email });
+      return;
+    }
+    const valid = (google && user.googleSubject === google.subject) ||
+      await bcrypt.compare(data.password, user.passwordHash);
     if (!valid) {
       const update = failedAttemptUpdate(user.failedLoginCount);
       await prisma.user.update({ where: { id: user.id }, data: update });
@@ -729,9 +786,14 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
     }
 
     // TOTP 2FA — password alone is not enough when enabled
+    if (google) res.clearCookie(googleNonceCookie, { path: '/api/auth/login' });
+    if (user.twoFactorEnabled && !user.totpSecret) {
+      res.status(403).json({ error: 'Contact your administrator to restore two-factor access.' });
+      return;
+    }
     if (user.twoFactorEnabled && user.totpSecret) {
       const preAuthToken = jwt.sign(
-        { id: user.id, scope: '2fa-pending' },
+        { id: user.id, scope: '2fa-pending', ...(google && { google, version: hashToken(user.passwordHash) }) },
         getEnv().JWT_SECRET,
         { expiresIn: '5m' }
       );
@@ -739,7 +801,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    await issueSession(req, res, user);
+    await completeStaffLogin(req, res, user, google ?? undefined);
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed', details: err.errors });
@@ -765,7 +827,7 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
   try {
     const { preAuthToken, code } = twoFaVerifySchema.parse(req.body);
 
-    let payload: { id: string; scope?: string };
+    let payload: { id: string; scope?: string; google?: { email: string; subject: string }; version?: string };
     try {
       payload = jwt.verify(preAuthToken, getEnv().JWT_SECRET) as { id: string; scope?: string };
     } catch {
@@ -802,7 +864,11 @@ router.post('/2fa/verify', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    await issueSession(req, res, user);
+    if (payload.google && payload.version !== hashToken(user.passwordHash)) {
+      res.status(401).json({ error: 'Sign in again after the password change.' });
+      return;
+    }
+    await completeStaffLogin(req, res, user, payload.google);
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed' });

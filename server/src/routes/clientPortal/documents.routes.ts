@@ -1,3 +1,4 @@
+import { enqueueDocumentIndex } from '../../lib/documentIndexer.js';
 import { Router, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -115,6 +116,7 @@ router.post('/documents/upload', clientPortalUpload.single('file'), async (req: 
     });
 
     committed = true;
+    enqueueDocumentIndex(document.id);
 
     // Notify assigned team about the upload
     const assigneeIds = [engagement.partnerInChargeId, engagement.managerId, engagement.articleAssistantId].filter(Boolean) as string[];
@@ -210,6 +212,8 @@ router.post('/checklist/:itemId/upload', clientPortalUpload.single('file'), asyn
           category: item.title,
           folder: 'Client Upload',
           engagementId: item.engagementId,
+          firmId: item.engagement.firmId,
+          clientId: item.engagement.clientId,
           uploadedById: userId,
         },
       });
@@ -227,6 +231,7 @@ router.post('/checklist/:itemId/upload', clientPortalUpload.single('file'), asyn
       return uploaded;
     });
     committed = true;
+    enqueueDocumentIndex(document.id);
 
     const assigneeIds = [
       item.engagement.partnerInChargeId,

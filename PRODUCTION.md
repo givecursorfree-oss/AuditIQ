@@ -148,3 +148,9 @@ CI runs authz unit tests on every push.
 ## Health
 
 `GET /api/health` — check that database, Typesense, Tika and PaddleOCR report `ok`.
+
+## Google Workspace sign-in and Gmail
+
+Register the public web origin in the Google OAuth web client. Set GOOGLE_WORKSPACE_DOMAIN to the organization's domain in .env.kvm2. Existing staff can link a matching verified Workspace email by confirming their AuditIQ password and any required second factor. Sign-in uses the linked Google subject. No new staff accounts are provisioned.
+
+Gmail sending is a separate consent. For SMTP OAuth, authorize the sender for https://mail.google.com/ with offline access using the same Google OAuth client. Store the sender's refresh token as SMTP_OAUTH_REFRESH_TOKEN in the VPS smtp.env. Recreate the API, verify delivery, then remove SMTP_PASSWORD and revoke the old app password. IMAP polling requires separate configuration and does not use this SMTP refresh token.

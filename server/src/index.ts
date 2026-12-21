@@ -73,7 +73,7 @@ import gstNoticesRoutes from './routes/gstNotices.js';
 import portalsRoutes from './routes/portals.js';
 import { startScheduler } from './lib/scheduler.js';
 import { warnIfSchemaOutOfDate } from './lib/schemaHealth.js';
-import { enqueueDocumentIndex, queuePendingDocumentIndexing } from './lib/documentIndexer.js';
+import { enqueueDocumentIndex, queuePendingDocumentIndexing, reconcileDocumentIndex } from './lib/documentIndexer.js';
 import { canAccessEngagement } from './lib/engagementAccess.js';
 import { registerChatSockets } from './lib/chatRealtime.js';
 import type { AuthRequest } from './middleware/auth.js';
@@ -441,6 +441,7 @@ httpServer.listen(PORT, () => {
   void warnIfSchemaOutOfDate();
   void backfillDocumentFirmIds();
   void initSemanticSearch();
+  setInterval(() => void reconcileDocumentIndex(), 10 * 60_000).unref();
   void queuePendingDocumentIndexing().catch((err) => {
     logger.warn('Document indexing queue skipped', { error: (err as Error).message });
   });
@@ -460,6 +461,7 @@ async function initSemanticSearch(): Promise<void> {
       const { reindexFirmDocuments } = await import('./lib/documentIndexer.js');
       const firms = await prisma.firm.findMany({ select: { id: true } });
       const created = await migrateAllFirmCollections(firms.map((f) => f.id));
+      void reconcileDocumentIndex();
       for (const firmId of created) {
         const count = await reindexFirmDocuments(firmId);
         logger.info('Semantic search: re-queued firm documents for a new Typesense collection', { firmId, count });

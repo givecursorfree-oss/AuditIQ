@@ -53,7 +53,9 @@ export type SmtpTransportOptions = {
   port: number;
   secure: boolean;
   requireTLS: boolean;
-  auth?: { user: string; pass: string };
+  auth?: { user: string; pass: string } | {
+    type: 'OAuth2'; user: string; clientId: string; clientSecret: string; refreshToken: string;
+  };
   connectionTimeout: number;
   greetingTimeout: number;
   socketTimeout: number;
@@ -65,9 +67,19 @@ export function buildSmtpTransportOptions(env: {
   SMTP_PORT: number;
   SMTP_USER?: string;
   SMTP_PASSWORD?: string;
+  SMTP_OAUTH_REFRESH_TOKEN?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }): SmtpTransportOptions {
   const secure = env.SMTP_PORT === 465;
-  if (Boolean(env.SMTP_USER) !== Boolean(env.SMTP_PASSWORD)) {
+  const refreshToken = env.SMTP_OAUTH_REFRESH_TOKEN;
+  const user = env.SMTP_USER;
+  const clientId = env.GOOGLE_CLIENT_ID;
+  const clientSecret = env.GOOGLE_CLIENT_SECRET;
+  if (refreshToken && (!user || !clientId || !clientSecret || env.SMTP_HOST !== 'smtp.gmail.com')) {
+    throw new Error('Gmail OAuth requires a sender, client ID and client secret');
+  }
+  if (!refreshToken && Boolean(env.SMTP_USER) !== Boolean(env.SMTP_PASSWORD)) {
     throw new Error('SMTP_USER and SMTP_PASSWORD must both be set');
   }
   return {
@@ -75,8 +87,9 @@ export function buildSmtpTransportOptions(env: {
     port: env.SMTP_PORT,
     secure,
     requireTLS: !secure,
-    auth:
-      env.SMTP_USER && env.SMTP_PASSWORD
+    auth: refreshToken && user && clientId && clientSecret
+      ? { type: 'OAuth2', user, clientId, clientSecret, refreshToken }
+      : env.SMTP_USER && env.SMTP_PASSWORD
         ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD }
         : undefined,
     connectionTimeout: 15_000,
@@ -113,6 +126,9 @@ async function getTransporter(): Promise<SmtpTransport> {
           SMTP_PORT: env.SMTP_PORT,
           SMTP_USER: env.SMTP_USER,
           SMTP_PASSWORD: env.SMTP_PASSWORD,
+          SMTP_OAUTH_REFRESH_TOKEN: env.SMTP_OAUTH_REFRESH_TOKEN,
+          GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID,
+          GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET,
         })
       );
       devInbox = false;

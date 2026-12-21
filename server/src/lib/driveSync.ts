@@ -517,9 +517,9 @@ export async function syncGoogleDriveConnection(connectionId: string): Promise<D
 
     for (const doc of stale) {
       try {
-        if (doc.firmId) await removeDocumentFromIndex(doc.firmId, doc.id);
         if (doc.storagePath && fs.existsSync(doc.storagePath)) fs.unlinkSync(doc.storagePath);
         await prisma.document.delete({ where: { id: doc.id } });
+        if (doc.firmId) await removeDocumentFromIndex(doc.firmId, doc.id);
         removed++;
       } catch (err) {
         errors.push(`Remove ${doc.originalName}: ${(err as Error).message}`);
@@ -766,9 +766,9 @@ export async function syncEngagementDriveTrees(engagementId: string): Promise<Dr
 
       for (const doc of stale) {
         try {
-          if (doc.firmId) await removeDocumentFromIndex(doc.firmId, doc.id);
           if (doc.storagePath && fs.existsSync(doc.storagePath)) fs.unlinkSync(doc.storagePath);
           await prisma.document.delete({ where: { id: doc.id } });
+          if (doc.firmId) await removeDocumentFromIndex(doc.firmId, doc.id);
           removed++;
         } catch (err) {
           errors.push(`Remove ${doc.originalName}: ${(err as Error).message}`);

@@ -189,6 +189,7 @@ export async function upsertDocument(
       method: 'POST',
       headers: headers(),
       body: JSON.stringify(doc),
+      signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) {
       const body = await res.text();
@@ -204,13 +205,34 @@ export async function upsertDocument(
 
 export async function deleteDocument(firmId: string, documentId: string): Promise<void> {
   try {
-    const name = collectionName(firmId);
-    await fetch(`${baseUrl()}/collections/${name}/documents/${documentId}`, {
-      method: 'DELETE',
-      headers: headers(),
+    const res = await fetch(`${baseUrl()}/collections/${collectionName(firmId)}/documents/${encodeURIComponent(documentId)}`, {
+      method: 'DELETE', headers: headers(), signal: AbortSignal.timeout(5000),
     });
+    if (!res.ok && res.status !== 404) throw new Error(String(res.status));
   } catch {
-    /* ignore */
+    logger.warn('Search deletion will retry during reconciliation', { documentId });
+  }
+}
+
+export async function indexedIds(firmId: string): Promise<Set<string>> {
+  const url = `${baseUrl()}/collections/${collectionName(firmId)}/documents/export?include_fields=id`;
+  const res = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`Index export failed (${res.status})`);
+  return new Set((await res.text()).split('\n').filter(Boolean).map(line => JSON.parse(line).id as string));
+}
+
+// Create only: a concurrent full-text upsert must win over the snapshot.
+export async function createMissingDocuments(firmId: string, docs: TypesenseDocument[]) {
+  if (!docs.length) return;
+  const url = `${baseUrl()}/collections/${collectionName(firmId)}/documents/import?action=create`;
+  const res = await fetch(url, {
+    method: 'POST', headers: { ...headers(), 'Content-Type': 'text/plain' },
+    signal: AbortSignal.timeout(30000), body: docs.map(doc => JSON.stringify(doc)).join('\n'),
+  });
+  if (!res.ok) throw new Error(`Search import failed (${res.status})`);
+  for (const line of (await res.text()).split('\n').filter(Boolean)) {
+    const result = JSON.parse(line);
+    if (!result.success && result.code !== 409) throw new Error('Search rejected a document');
   }
 }
 

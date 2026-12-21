@@ -119,6 +119,8 @@ const envSchema = z.object({
   BIOMETRIC_API_KEY: z.string().optional(),
 
   // Google Drive OAuth
+  GOOGLE_WORKSPACE_DOMAIN: z.preprocess(emptyToUndefined, z.string().optional()),
+  SMTP_OAUTH_REFRESH_TOKEN: z.preprocess(emptyToUndefined, z.string().optional()),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z
