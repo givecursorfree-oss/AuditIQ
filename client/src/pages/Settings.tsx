@@ -70,6 +70,7 @@ export default function Settings() {
         description="Manage users, roles, permissions, and firm configuration"
       />
 
+      <GoogleSettingsButton />
       <Tabs
         value={activeTab}
         onValueChange={(v) => setSearchParams(v === 'users' ? {} : { tab: v }, { replace: true })}
@@ -87,7 +88,7 @@ export default function Settings() {
         <TabsContent value="users"><SettingsUsersTab /></TabsContent>
         <TabsContent value="roles"><SettingsRolesTab /></TabsContent>
         <TabsContent value="firm"><SettingsFirmTab /></TabsContent>
-        <TabsContent value="security"><GoogleSettingsButton /><TwoFactorSettings /></TabsContent>
+        <TabsContent value="security"><TwoFactorSettings /></TabsContent>
         <TabsContent value="shortcuts"><SettingsShortcutsTab /></TabsContent>
         <TabsContent value="comms"><SettingsCommsLogTab /></TabsContent>
         <TabsContent value="audit-log"><SettingsAuditLogTab /></TabsContent>

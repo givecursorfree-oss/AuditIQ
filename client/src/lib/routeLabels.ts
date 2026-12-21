@@ -28,6 +28,7 @@ const ROUTE_LABELS: Record<string, string> = {
   '/notices': 'Notices',
   '/management-reports': 'Management Reports',
   '/vault': 'Password Vault',
+  '/account-settings': 'Account settings',
   '/settings': 'Settings',
   '/messages': 'Messages',
   '/client/dashboard': 'My Dashboard',

@@ -83,7 +83,7 @@ export function canAccessRoute(
   }
 
   /** Error page — any signed-in user may land here from RouteGuard. */
-  if (path === '/unauthorized') {
+  if (path === '/account-settings' || path === '/unauthorized') {
     return true;
   }
 

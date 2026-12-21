@@ -41,6 +41,7 @@ const Documents = lazyRetry(() => import('./pages/Documents'));
 const Attendance = lazyRetry(() => import('./pages/Attendance'));
 const BiometricImport = lazyRetry(() => import('./pages/BiometricImport'));
 const Reports = lazyRetry(() => import('./pages/Reports'));
+const AccountSettings = lazyRetry(() => import('./components/GoogleSettings'));
 const Settings = lazyRetry(() => import('./pages/Settings'));
 const ClientPortal = lazyRetry(() => import('./pages/ClientPortal'));
 const Clients = lazyRetry(() => import('./pages/Clients'));
@@ -249,6 +250,7 @@ export default function App() {
                   <Route path="/vault" element={<PasswordVault />} />
                   <Route path="/billing" element={<Billing />} />
                   <Route path="/management-reports" element={<ManagementReports />} />
+                  <Route path="/account-settings" element={<AccountSettings />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/audit-log" element={<Navigate to="/settings?tab=audit-log" replace />} />
                   <Route path="/client/dashboard" element={<ClientPortal />} />
