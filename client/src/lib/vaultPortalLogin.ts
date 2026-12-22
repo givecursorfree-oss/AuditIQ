@@ -1,6 +1,28 @@
 import api from '../services/api';
 import { resolveApiBaseUrl } from './apiBase';
 
+const storeId = String(import.meta.env.VITE_AUDITIQ_EXTENSION_ID || '').trim();
+export const installUrl = /^[a-p]{32}$/.test(storeId)
+  ? 'https://chromewebstore.google.com/detail/' + storeId : null;
+
+type ExtensionRuntime = {
+  sendMessage(id: string, payload: object): Promise<{ connected?: boolean; opened?: boolean }>;
+};
+function messageExtension(payload: object) {
+  const runtime = (window as Window & { chrome?: { runtime?: ExtensionRuntime } }).chrome?.runtime;
+  return runtime?.sendMessage(storeId, payload);
+}
+
+export async function extensionStatus() {
+  if (installUrl) {
+    try {
+      if ((await messageExtension({ type: 'ping' }))?.connected) return 'connected';
+    } catch { /* Chrome rejects messages to missing or disabled extensions. */ }
+  }
+  const legacy = document.documentElement.dataset.auditiqExtension;
+  return legacy === '3' ? 'legacy' : legacy ? 'outdated' : 'missing';
+}
+
 export type AutoLoginPortal = 'GST' | 'Income_Tax' | 'TRACES' | 'MCA' | 'EPF';
 
 export interface VaultPortalEntry {
@@ -58,12 +80,18 @@ export async function openVaultPortalLogin(entry: VaultPortalEntry): Promise<str
   const apiBase = new URL(resolveApiBaseUrl(), window.location.origin);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(apiBase.hostname);
   if (portal && (!local || !['GST', 'Income_Tax'].includes(portal))) {
-    if (document.documentElement.dataset.auditiqExtension !== '3') {
+    const status = await extensionStatus();
+    if (status !== 'connected' && status !== 'legacy') {
       throw new Error('Install or update the AuditIQ Portal Login extension and reload this page to autofill from the hosted vault.');
     }
     const { data } = await api.post<{ token: string; loginUrl: string }>('/portals/handoff', {
       portal, clientId: entry.clientId, vaultEntryId: entry.id,
     });
+    if (status === 'connected') {
+      const result = await messageExtension({ type: 'open', token: data.token, portal });
+      if (!result?.opened) throw new Error('Chrome could not open the portal. Check the extension and retry.');
+      return entry.portalName + ' opened. Complete verification in the portal tab.';
+    }
     window.postMessage({
       type: 'AUDITIQ_PORTAL_LOGIN', token: data.token, url: data.loginUrl,
       apiBase: apiBase.href,
