@@ -5,7 +5,6 @@ import prisma from '../lib/prisma.js';
 import { authenticate, authorize, requirePermission, AuthRequest } from '../middleware/auth.js';
 import { portalSyncService, type PortalCredentials } from '../lib/portalSync.js';
 import { loadPortalCredentials, normalizePortalKind } from '../lib/portalCredentials.js';
-import { openVaultTab } from '../lib/openVaultTab.js';
 import { solveGstCaptcha } from '../lib/paddleOcr.js';
 import logger from '../lib/logger.js';
 
@@ -16,7 +15,6 @@ const loginSchema = z.object({
   portal: z.enum(['GST', 'Income_Tax', 'TRACES']),
   clientId: z.string(),
   vaultEntryId: z.string().optional(),
-  interactive: z.boolean().optional(),
 });
 
 async function resolveCredentials(firmId: string, body: z.infer<typeof loginSchema>): Promise<PortalCredentials | null> {
@@ -57,16 +55,6 @@ router.post('/login', authorize('Partner', 'Admin', 'Manager'), async (req: Auth
       return;
     }
 
-    if (body.interactive && body.portal !== 'TRACES') {
-      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') ||
-          !['localhost', '127.0.0.1', '::1', '[::1]'].includes(req.hostname)) {
-        res.status(403).json({ error: 'Interactive Playwright requires a local API.' });
-        return;
-      }
-      logVaultAccess(credentials.vaultEntryId, req.user!.id, 'portal_auto_login');
-      res.json(await openVaultTab(credentials));
-      return;
-    }
     const result = await portalSyncService.autoLogin(body.portal, credentials);
 
     if (credentials.vaultEntryId && result.status === 'logged_in') {
@@ -153,15 +141,15 @@ portalHandoffRouter.post('/redeem', (req: Request, res: Response): void => {
     res.status(404).json({ error: 'Portal login link expired. Click auto-login again.' });
     return;
   }
+  // Keep the token until it expires: the GST tab still needs it for CAPTCHA reads.
   h.redeemed = true;
-  handoffs.delete(req.body.token);
   res.set('Cache-Control', 'no-store').json({ username: h.username, password: h.password });
 });
 
 portalHandoffRouter.post('/captcha', async (req: Request, res: Response): Promise<void> => {
   const h = liveHandoff(req.body?.token);
   const image = req.body?.image;
-  if (!h || typeof image !== 'string' || image.length > 200_000 || ++h.captchas > HANDOFF_MAX_CAPTCHAS) {
+  if (!h || h.portal !== 'GST' || typeof image !== 'string' || image.length > 200_000 || ++h.captchas > HANDOFF_MAX_CAPTCHAS) {
     res.status(404).json({ error: 'Portal login link expired. Click auto-login again.' });
     return;
   }

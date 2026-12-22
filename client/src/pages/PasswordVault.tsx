@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Lock, Eye, EyeSlash, Plus, Pencil, Trash, ShieldCheck, ClockCounterClockwise, Copy, SignIn } from '@phosphor-icons/react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { extensionStatus, installUrl, openVaultPortalLogin, resolveAutoLoginPortal } from '@/lib/vaultPortalLogin';
+import { canOpenPortal, extensionInstallUrl, extensionStatus, openVaultPortalLogin, type ExtensionStatus } from '@/lib/vaultPortalLogin';
 import { ResponsiveTable } from '@/components/layout/ResponsiveTable';
 import { AppPageContainer } from '@/components/layout/AppPageContainer';
 import PageHeader from '@/components/layout/PageHeader';
@@ -33,24 +33,11 @@ interface AuditLog {
 const PORTAL_PRESETS = ['Income Tax', 'GST', 'MCA', 'TAN', 'TRACES', 'EPF', 'PT', 'Other'];
 
 export default function PasswordVault() {
-  const [status, setStatus] = useState<string>('checking');
+  const [extStatus, setExtStatus] = useState<ExtensionStatus>(extensionStatus);
   useEffect(() => {
-    let active = true;
-    const check = async () => {
-      if (document.hidden) return;
-      const result = await extensionStatus();
-      if (active) setStatus(result);
-    };
-    void check();
-    const timer = window.setInterval(check, 5000);
-    window.addEventListener('focus', check);
-    document.addEventListener('visibilitychange', check);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', check);
-      document.removeEventListener('visibilitychange', check);
-    };
+    // The extension marks this page as soon as it is installed, so a cheap DOM poll flips the status without a reload.
+    const timer = window.setInterval(() => setExtStatus(extensionStatus()), 2000);
+    return () => window.clearInterval(timer);
   }, []);
   const [searchParams] = useSearchParams();
   const filterClientId = searchParams.get('clientId') ?? '';
@@ -200,26 +187,19 @@ export default function PasswordVault() {
       />
 
       <section className="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
-        <div className="min-w-0 flex-1 basis-72">
-          <strong>AuditIQ Portal Login</strong>
-          <span role="status" className="ml-2">{{ connected: 'Connected', legacy: 'Local extension detected', checking: 'Checking…', outdated: 'Update required', missing: 'Not connected' }[status]}</span>
-          <p className="mt-1">Open GST, Income Tax, MCA, TAN, TRACES or EPF in a new tab. Complete CAPTCHA and OTP in the portal. PT and Other require manual login.</p>
-          <p className="mt-1">TAN and TRACES may redirect to a new login page. If redirected, enter your credentials manually.</p>
-          {!installUrl && status !== 'legacy' && <details className="mt-2">
-            <summary className="cursor-pointer">Manual setup instructions</summary>
-            <p>Extract the ZIP to a permanent folder. Open chrome://extensions, enable Developer mode and choose Load unpacked. Select the extracted folder, then refresh this page. To update, replace the files in the same folder and click Reload on the extension.</p>
-          </details>}
+        <div className="flex items-center gap-2">
+          <strong>Portal Login extension</strong>
+          <span role="status" className={extStatus === 'connected' ? 'text-success' : 'text-warning'}>
+            {{ connected: 'Connected', outdated: 'Update required', missing: 'Not connected' }[extStatus]}
+          </span>
         </div>
-        {status !== 'connected' && <div className="flex flex-wrap items-center gap-3">
-          {installUrl ? (
-            <a className="rounded-lg bg-primary px-4 py-2 font-medium text-primary-foreground" href={installUrl} target="_blank" rel="noopener noreferrer">Install Extension</a>
-          ) : (
-            <>
-              <span className="text-xs">Chrome Web Store listing pending</span>
-              <a className="underline" href="/auditiq-portal-1.2.0.zip" download>Download extension ZIP</a>
-            </>
-          )}
-        </div>}
+        {extStatus !== 'connected' && (
+          <Button asChild size="sm">
+            <a href={extensionInstallUrl} target="_blank" rel="noopener noreferrer">
+              {extStatus === 'outdated' ? 'Update Extension' : 'Install Extension'}
+            </a>
+          </Button>
+        )}
       </section>
       {error && <div className="card p-3 bg-danger/10 text-danger border-danger/30">{error}</div>}
 
@@ -252,7 +232,7 @@ export default function PasswordVault() {
                       {revealed[e.id] ? <EyeSlash size={16} /> : <Eye size={16} />}
                     </button>
                     <button type="button" title="Copy" className="icon-btn" onClick={() => void copy(e.id)}><Copy size={16} /></button>
-                    {resolveAutoLoginPortal(e.portalName) && (
+                    {canOpenPortal(e.portalName) && (
                       <button type="button" title="Auto-login to portal" className="icon-btn" onClick={() => void openPortal(e)}>
                         <SignIn size={16} />
                       </button>
