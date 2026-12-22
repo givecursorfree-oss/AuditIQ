@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Lock, Eye, EyeSlash, Plus, Pencil, Trash, ShieldCheck, ClockCounterClockwise, Copy, SignIn } from '@phosphor-icons/react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { canOpenPortal, extensionInstallUrl, extensionStatus, openVaultPortalLogin, type ExtensionStatus } from '@/lib/vaultPortalLogin';
+import { canOpenPortal, extensionInstallUrl, extensionStatus, isZipInstall, openVaultPortalLogin, type ExtensionStatus } from '@/lib/vaultPortalLogin';
 import { ResponsiveTable } from '@/components/layout/ResponsiveTable';
 import { AppPageContainer } from '@/components/layout/AppPageContainer';
 import PageHeader from '@/components/layout/PageHeader';
@@ -195,10 +195,19 @@ export default function PasswordVault() {
         </div>
         {extStatus !== 'connected' && (
           <Button asChild size="sm">
-            <a href={extensionInstallUrl} target="_blank" rel="noopener noreferrer">
-              {extStatus === 'outdated' ? 'Update Extension' : 'Install Extension'}
+            <a href={extensionInstallUrl} {...(isZipInstall ? { download: true } : { target: '_blank', rel: 'noopener noreferrer' })}>
+              {isZipInstall ? 'Download Extension' : extStatus === 'outdated' ? 'Update Extension' : 'Install Extension'}
             </a>
           </Button>
+        )}
+        {extStatus !== 'connected' && isZipInstall && (
+          <ol className="w-full list-decimal space-y-1 pl-5 text-foreground-muted">
+            <li>Download Extension and unzip it to a folder you will keep (for example Documents\AuditIQ Extension).</li>
+            <li>In Chrome or Edge, open <code className="text-foreground">chrome://extensions</code> (Edge: <code className="text-foreground">edge://extensions</code>).</li>
+            <li>Turn on Developer mode, click Load unpacked and select the unzipped folder.</li>
+            <li>Come back to this page. The status changes to Connected automatically.</li>
+            {extStatus === 'outdated' && <li>Updating: unzip the new download over the same folder, then click Reload on the extension.</li>}
+          </ol>
         )}
       </section>
       {error && <div className="card p-3 bg-danger/10 text-danger border-danger/30">{error}</div>}

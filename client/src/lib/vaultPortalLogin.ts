@@ -8,6 +8,7 @@ const storeId = String(import.meta.env.VITE_AUDITIQ_EXTENSION_ID || '').trim();
 export const extensionInstallUrl = /^[a-p]{32}$/.test(storeId)
   ? `https://chromewebstore.google.com/detail/${storeId}`
   : '/auditiq-portal.zip';
+export const isZipInstall = extensionInstallUrl.endsWith('.zip');
 
 export type ExtensionStatus = 'connected' | 'outdated' | 'missing';
 export function extensionStatus(): ExtensionStatus {
