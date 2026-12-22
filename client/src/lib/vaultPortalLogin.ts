@@ -1,7 +1,7 @@
 import api from '../services/api';
 import { resolveApiBaseUrl } from './apiBase';
 
-export type AutoLoginPortal = 'GST' | 'Income_Tax' | 'TRACES';
+export type AutoLoginPortal = 'GST' | 'Income_Tax' | 'TRACES' | 'MCA' | 'EPF';
 
 export interface VaultPortalEntry {
   id: string;
@@ -21,7 +21,7 @@ const MANUAL_PORTAL_URLS: Record<string, string> = {
 };
 
 export function resolveAutoLoginPortal(portalName: string): AutoLoginPortal | null {
-  if (portalName === 'GST') return 'GST';
+  if (portalName === 'GST' || portalName === 'MCA' || portalName === 'EPF') return portalName;
   if (portalName.toLowerCase().includes('income') || portalName === 'IT') return 'Income_Tax';
   if (portalName === 'TRACES' || portalName === 'TAN') return 'TRACES';
   return null;
@@ -55,17 +55,22 @@ type PortalLoginResponse = {
 
 export async function openVaultPortalLogin(entry: VaultPortalEntry): Promise<string> {
   const portal = resolveAutoLoginPortal(entry.portalName);
-  if (portal === 'GST' && document.documentElement.dataset.auditiqExtension) {
+  const apiBase = new URL(resolveApiBaseUrl(), window.location.origin);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(apiBase.hostname);
+  if (portal && (!local || !['GST', 'Income_Tax'].includes(portal))) {
+    if (document.documentElement.dataset.auditiqExtension !== '3') {
+      throw new Error('Install or update the AuditIQ Portal Login extension and reload this page to autofill from the hosted vault.');
+    }
     const { data } = await api.post<{ token: string; loginUrl: string }>('/portals/handoff', {
       portal, clientId: entry.clientId, vaultEntryId: entry.id,
     });
     window.postMessage({
       type: 'AUDITIQ_PORTAL_LOGIN', token: data.token, url: data.loginUrl,
-      apiBase: new URL(resolveApiBaseUrl(), window.location.origin).href,
+      apiBase: apiBase.href,
     }, window.location.origin);
-    return 'GST opened in a new tab.';
+    return `${entry.portalName} requested. Complete verification in the portal tab.`;
   }
-  if (!portal || portal === 'GST') {
+  if (!portal) {
     const url = MANUAL_PORTAL_URLS[entry.portalName];
     if (url) {
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -88,8 +93,10 @@ export async function openVaultPortalLogin(entry: VaultPortalEntry): Promise<str
     portal,
     clientId: entry.clientId,
     vaultEntryId: entry.id,
-  });
+    interactive: true,
+  }, { timeout: 95000 });
   const data = r.data;
+  if (data.status === 'filled') return data.message || 'Complete login in the portal tab.';
   if (data.status === 'logged_in') {
     if (data.dashboardUrl) window.open(data.dashboardUrl, '_blank', 'noopener,noreferrer');
     return data.message || `${entry.portalName} opened.`;

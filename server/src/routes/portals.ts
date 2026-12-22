@@ -2,9 +2,10 @@ import crypto from 'crypto';
 import { Router, Response, Request } from 'express';
 import { z } from 'zod';
 import prisma from '../lib/prisma.js';
-import { authenticate, authorize, AuthRequest } from '../middleware/auth.js';
+import { authenticate, authorize, requirePermission, AuthRequest } from '../middleware/auth.js';
 import { portalSyncService, type PortalCredentials } from '../lib/portalSync.js';
-import { loadPortalCredentials } from '../lib/portalCredentials.js';
+import { loadPortalCredentials, normalizePortalKind } from '../lib/portalCredentials.js';
+import { openVaultTab } from '../lib/openVaultTab.js';
 import { solveGstCaptcha } from '../lib/paddleOcr.js';
 import logger from '../lib/logger.js';
 
@@ -15,18 +16,18 @@ const loginSchema = z.object({
   portal: z.enum(['GST', 'Income_Tax', 'TRACES']),
   clientId: z.string(),
   vaultEntryId: z.string().optional(),
+  interactive: z.boolean().optional(),
 });
 
 async function resolveCredentials(firmId: string, body: z.infer<typeof loginSchema>): Promise<PortalCredentials | null> {
   const client = await prisma.client.findFirst({ where: { id: body.clientId, firmId }, select: { id: true } });
   if (!client) return null;
-  const stored = await loadPortalCredentials(firmId, body.clientId, body.portal);
-  if (stored || !body.vaultEntryId) return stored;
+  if (!body.vaultEntryId) return loadPortalCredentials(firmId, body.clientId, body.portal);
   const entry = await prisma.passwordVaultEntry.findFirst({
     where: { id: body.vaultEntryId, clientId: body.clientId, client: { firmId } },
     include: { client: { select: { gstin: true, pan: true } } },
   });
-  if (!entry) return null;
+  if (!entry || normalizePortalKind(entry.portalName) !== body.portal) return null;
   const { decryptSecret } = await import('../lib/vaultCrypto.js');
   return {
     portal: body.portal,
@@ -56,6 +57,16 @@ router.post('/login', authorize('Partner', 'Admin', 'Manager'), async (req: Auth
       return;
     }
 
+    if (body.interactive && body.portal !== 'TRACES') {
+      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') ||
+          !['localhost', '127.0.0.1', '::1', '[::1]'].includes(req.hostname)) {
+        res.status(403).json({ error: 'Interactive Playwright requires a local API.' });
+        return;
+      }
+      logVaultAccess(credentials.vaultEntryId, req.user!.id, 'portal_auto_login');
+      res.json(await openVaultTab(credentials));
+      return;
+    }
     const result = await portalSyncService.autoLogin(body.portal, credentials);
 
     if (credentials.vaultEntryId && result.status === 'logged_in') {
@@ -80,7 +91,14 @@ router.post('/login', authorize('Partner', 'Admin', 'Manager'), async (req: Auth
 // ponytail: in-memory one-time tokens — correct for a single API container; move to Redis/DB if the API is scaled out.
 const HANDOFF_TTL_MS = 5 * 60_000;
 const HANDOFF_MAX_CAPTCHAS = 40;
-const handoffs = new Map<string, { username: string; password: string; expires: number; redeemed: boolean; captchas: number }>();
+const loginUrls = {
+  "GST": "https://services.gst.gov.in/services/login",
+  "Income_Tax": "https://eportal.incometax.gov.in/iec/foservices/#/login",
+  "MCA": "https://www.mca.gov.in/content/mca/global/en/foportal/fologin.html",
+  "EPF": "https://unifiedportal-emp.epfindia.gov.in/epfo/",
+  "TRACES": "https://www.tdscpc.gov.in/app/login.xhtml"
+};
+const handoffs = new Map<string, { portal: keyof typeof loginUrls; username: string; password: string; expires: number; redeemed: boolean; captchas: number }>();
 
 function liveHandoff(token: unknown) {
   const h = typeof token === 'string' ? handoffs.get(token) : undefined;
@@ -90,22 +108,30 @@ function liveHandoff(token: unknown) {
 }
 
 /** POST /api/portals/handoff — one-time token so the AuditIQ browser extension can log in to GST in the user's own tab */
-router.post('/handoff', authorize('Partner', 'Admin', 'Manager'), async (req: AuthRequest, res: Response): Promise<void> => {
+router.post('/handoff', authorize('Partner', 'Admin', 'Manager'), requirePermission('vault', 'view'), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const body = loginSchema.extend({ portal: z.literal('GST') }).parse(req.body);
-    const credentials = await resolveCredentials(req.user!.firmId!, body);
-    if (!credentials) {
+    const body = loginSchema.extend({
+      portal: z.enum(['GST', 'Income_Tax', 'TRACES', 'MCA', 'EPF']),
+      vaultEntryId: z.string().min(1),
+    }).parse(req.body);
+    const entry = await prisma.passwordVaultEntry.findFirst({
+      where: { id: body.vaultEntryId, clientId: body.clientId, client: { firmId: req.user!.firmId! } },
+    });
+    const kind = entry && (normalizePortalKind(entry.portalName) ?? entry.portalName);
+    if (!entry || kind !== body.portal) {
       res.status(404).json({ error: 'No vault credentials found for this client and portal' });
       return;
     }
+    const { decryptSecret } = await import('../lib/vaultCrypto.js');
+    const credentials = { username: entry.username, password: decryptSecret(entry.passwordEnc), vaultEntryId: entry.id };
     for (const [t, h] of handoffs) if (h.expires <= Date.now()) handoffs.delete(t);
     const token = crypto.randomBytes(32).toString('base64url');
     handoffs.set(token, {
-      username: credentials.username, password: credentials.password,
+      portal: body.portal, username: credentials.username, password: credentials.password,
       expires: Date.now() + HANDOFF_TTL_MS, redeemed: false, captchas: 0,
     });
     logVaultAccess(credentials.vaultEntryId, req.user!.id, 'portal_extension_login');
-    res.set('Cache-Control', 'no-store').json({ token, loginUrl: 'https://services.gst.gov.in/services/login' });
+    res.set('Cache-Control', 'no-store').json({ token, loginUrl: loginUrls[body.portal] });
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ error: 'Validation failed', details: err.errors });
@@ -123,11 +149,12 @@ export const portalHandoffRouter = Router();
 
 portalHandoffRouter.post('/redeem', (req: Request, res: Response): void => {
   const h = liveHandoff(req.body?.token);
-  if (!h || h.redeemed) {
+  if (!h || h.redeemed || h.portal !== (req.body?.portal ?? 'GST')) {
     res.status(404).json({ error: 'Portal login link expired. Click auto-login again.' });
     return;
   }
   h.redeemed = true;
+  handoffs.delete(req.body.token);
   res.set('Cache-Control', 'no-store').json({ username: h.username, password: h.password });
 });
 
