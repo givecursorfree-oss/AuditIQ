@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Lock, Eye, EyeSlash, Plus, Pencil, Trash, ShieldCheck, ClockCounterClockwise, Copy, SignIn } from '@phosphor-icons/react';
+import { Lock, Eye, EyeSlash, Plus, Pencil, Trash, ShieldCheck, ClockCounterClockwise, Copy, SignIn, Question } from '@phosphor-icons/react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { canOpenPortal, extensionInstallUrl, extensionStatus, isZipInstall, openVaultPortalLogin, type ExtensionStatus } from '@/lib/vaultPortalLogin';
@@ -192,6 +192,22 @@ export default function PasswordVault() {
           <span role="status" className={extStatus === 'connected' ? 'text-success' : 'text-warning'}>
             {{ connected: 'Connected', outdated: 'Update required', missing: 'Not connected' }[extStatus]}
           </span>
+          {isZipInstall && (
+            <span className="group relative inline-flex">
+              <button type="button" aria-label="How to install the extension" aria-describedby="ext-install-steps"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-foreground-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                <Question size={16} />
+              </button>
+              <ol id="ext-install-steps" role="tooltip"
+                className="invisible absolute left-0 top-full z-20 mt-1 w-64 list-decimal space-y-0.5 rounded-md border border-border bg-background p-3 pl-7 text-xs shadow-lg opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+                <li>Download and unzip to a folder you keep</li>
+                <li>Open <code>chrome://extensions</code></li>
+                <li>Turn on Developer mode</li>
+                <li>Load unpacked → pick the folder</li>
+                <li>Status turns Connected</li>
+              </ol>
+            </span>
+          )}
         </div>
         {extStatus !== 'connected' && (
           <Button asChild size="sm">
@@ -199,15 +215,6 @@ export default function PasswordVault() {
               {isZipInstall ? 'Download Extension' : extStatus === 'outdated' ? 'Update Extension' : 'Install Extension'}
             </a>
           </Button>
-        )}
-        {extStatus !== 'connected' && isZipInstall && (
-          <ol className="w-full list-decimal space-y-1 pl-5 text-foreground-muted">
-            <li>Download Extension and unzip it to a folder you will keep (for example Documents\AuditIQ Extension).</li>
-            <li>In Chrome or Edge, open <code className="text-foreground">chrome://extensions</code> (Edge: <code className="text-foreground">edge://extensions</code>).</li>
-            <li>Turn on Developer mode, click Load unpacked and select the unzipped folder.</li>
-            <li>Come back to this page. The status changes to Connected automatically.</li>
-            {extStatus === 'outdated' && <li>Updating: unzip the new download over the same folder, then click Reload on the extension.</li>}
-          </ol>
         )}
       </section>
       {error && <div className="card p-3 bg-danger/10 text-danger border-danger/30">{error}</div>}
