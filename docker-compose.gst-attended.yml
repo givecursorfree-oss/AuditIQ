@@ -1,0 +1,22 @@
+# Use only with a dedicated operator display and its matching Xauthority file.
+services:
+  server:
+    environment:
+      PORTAL_SYNC_PROVIDER: playwright
+      PORTAL_AUTOMATION_ENABLED: "true"
+      PORTAL_AUTOMATION_HEADLESS: "false"
+      DISPLAY: ${GST_DISPLAY:?Set the dedicated X11 display}
+      XAUTHORITY: /run/gst.Xauthority
+    volumes:
+      - type: bind
+        source: ${GST_XAUTHORITY:?Set the dedicated Xauthority file path}
+        target: /run/gst.Xauthority
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /tmp/.X11-unix
+        target: /tmp/.X11-unix
+        read_only: true
+        bind:
+          create_host_path: false

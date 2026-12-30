@@ -1,3 +1,4 @@
+import { updatesAddress } from './mailSender.js';
 import { getEnv } from './env.js';
 import {
   collectTeamCcEmails,
@@ -19,7 +20,7 @@ export async function buildDataRequestTeamCc(opts: {
   const env = getEnv();
   const { emails, userIds } = await getEngagementTeamEmails(opts.engagementId);
   const ccList = collectTeamCcEmails(emails, {
-    exclude: [opts.toAddress, env.SMTP_USER, env.SMTP_FROM],
+    exclude: [updatesAddress, opts.toAddress, env.SMTP_USER, env.SMTP_FROM],
   });
   return {
     cc: formatCcList(ccList),

@@ -1,7 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { io, type Socket } from 'socket.io-client';
 import { useAuth } from '@/context/AuthContext';
-import { resolveApiOrigin } from '@/lib/apiBase';
 
 export type PortalNotificationPayload = {
   title: string;
@@ -15,20 +13,17 @@ export type PortalNotificationPayload = {
  * (e.g. an engagement letter being sent) so the UI refreshes without a manual reload.
  */
 export function usePortalSocket(onNotification: (payload: PortalNotificationPayload) => void) {
-  const { user } = useAuth();
+  const { socket } = useAuth();
   const handlerRef = useRef(onNotification);
   handlerRef.current = onNotification;
 
   useEffect(() => {
-    if (!user) return;
-
-    const socket: Socket = io(resolveApiOrigin(), { withCredentials: true });
+    if (!socket) return;
     const onPush = (payload: PortalNotificationPayload) => handlerRef.current?.(payload);
     socket.on('portal-notification', onPush);
 
     return () => {
       socket.off('portal-notification', onPush);
-      socket.close();
     };
-  }, [user?.id]);
+  }, [socket]);
 }

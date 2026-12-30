@@ -10,9 +10,11 @@ import {
 import { isFirmLeadershipRole, isPrivilegedRole } from '../lib/permissions.js';
 import logger from '../lib/logger.js';
 import { buildDashboardActionQueue } from '../lib/dashboardActionQueue.js';
+import calendarMailingRoutes from './calendarMailing.js';
 
 const router = Router();
 router.use(authenticate);
+router.use('/calendar-mailing', calendarMailingRoutes);
 
 // GET /api/dashboard
 router.get('/', async (req: AuthRequest, res: Response): Promise<void> => {

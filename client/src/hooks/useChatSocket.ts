@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { io, type Socket } from 'socket.io-client';
 import { useAuth } from '../context/AuthContext';
 import type { ChatMessage } from '../lib/chatHelpers';
 import { mapApiMessage } from '../lib/chatMessageUtils';
-import { resolveApiOrigin } from '@/lib/apiBase';
 
 export type TypingUser = { userId: string; name: string };
 
@@ -20,8 +18,7 @@ export function useChatSocket({
   onRoomsUpdated,
   onReaction,
 }: UseChatSocketOptions) {
-  const { user } = useAuth();
-  const socketRef = useRef<Socket | null>(null);
+  const { user, socket } = useAuth();
   const [connected, setConnected] = useState(false);
   const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -35,58 +32,51 @@ export function useChatSocket({
   onRoomsUpdatedRef.current = onRoomsUpdated;
   onReactionRef.current = onReaction;
 
-  const apiOrigin = resolveApiOrigin();
-
   useEffect(() => {
-    const socket = io(apiOrigin, { withCredentials: true });
-    socketRef.current = socket;
-
-    socket.on('connect', () => setConnected(true));
-    socket.on('disconnect', () => setConnected(false));
-
-    socket.on('chat-message', (payload: Record<string, unknown>) => {
-      const msg = mapApiMessage(payload);
-      onMessageRef.current?.(msg);
-    });
-
-    socket.on('chat-rooms-updated', () => {
-      onRoomsUpdatedRef.current?.();
-    });
-
-    socket.on('chat-typing', (payload: { roomId?: string; typing?: TypingUser[] }) => {
+    if (!socket) return;
+    const updateConnection = () => setConnected(socket.connected);
+    const message = (payload: Record<string, unknown>) => onMessageRef.current?.(mapApiMessage(payload));
+    const roomsUpdated = () => onRoomsUpdatedRef.current?.();
+    const typing = (payload: { roomId?: string; typing?: TypingUser[] }) => {
       if (payload.roomId && payload.roomId === roomIdRef.current) {
         setTypingUsers(payload.typing || []);
       }
-    });
-
-    socket.on('chat-reaction', (payload: { messageId: string; roomId: string }) => {
-      onReactionRef.current?.(payload);
-    });
+    };
+    const reaction = (payload: { messageId: string; roomId: string }) => onReactionRef.current?.(payload);
+    updateConnection();
+    socket.on('connect', updateConnection);
+    socket.on('disconnect', updateConnection);
+    socket.on('chat-message', message);
+    socket.on('chat-rooms-updated', roomsUpdated);
+    socket.on('chat-typing', typing);
+    socket.on('chat-reaction', reaction);
 
     return () => {
-      socket.close();
-      socketRef.current = null;
+      socket.off('connect', updateConnection);
+      socket.off('disconnect', updateConnection);
+      socket.off('chat-message', message);
+      socket.off('chat-rooms-updated', roomsUpdated);
+      socket.off('chat-typing', typing);
+      socket.off('chat-reaction', reaction);
     };
-  }, [apiOrigin]);
+  }, [socket]);
 
   useEffect(() => {
-    const socket = socketRef.current;
-    if (!socket || !roomId) return;
+    if (!socket?.connected || !roomId || !connected) return;
 
     socket.emit('join-chat-room', { roomId }, (ack?: { ok?: boolean; typing?: TypingUser[] }) => {
       if (ack?.typing) setTypingUsers(ack.typing);
     });
 
     return () => {
-      socket.emit('leave-chat-room', { roomId });
+      if (socket.connected) socket.emit('leave-chat-room', { roomId });
       setTypingUsers([]);
     };
-  }, [roomId, connected]);
+  }, [socket, roomId, connected]);
 
   const emitTyping = useCallback(
     (active: boolean) => {
-      const socket = socketRef.current;
-      if (!socket || !roomId || !user) return;
+      if (!socket?.connected || !roomId || !user) return;
       const displayName = [user.firstName, user.lastName].filter(Boolean).join(' ');
       socket.emit('chat-typing', { roomId, active, displayName });
       if (active) {
@@ -96,7 +86,7 @@ export function useChatSocket({
         }, 3000);
       }
     },
-    [roomId, user]
+    [socket, roomId, user]
   );
 
   return { connected, typingUsers, emitTyping };

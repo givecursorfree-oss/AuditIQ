@@ -42,11 +42,10 @@ bash scripts/vps-api-only.sh
 | `ALLOW_STAFF_REGISTRATION` | `false`. Optional signup is available after administrator provisioning. |
 | `EXPENSE_SELF_APPROVER_ID` | Optional user UUID for the one Manager allowed to approve a claim solely for themself. |
 | `SKIP_EMAIL_VERIFICATION` | `false` after SMTP is configured |
-| `SMTP_HOST` | Authenticated SMTP relay hostname |
-| `SMTP_PORT` | `587` for STARTTLS or `465` for implicit TLS |
-| `SMTP_USER` | Dedicated notification mailbox or SMTP username |
-| `SMTP_PASSWORD` | SMTP password or provider app password |
-| `SMTP_FROM` | Verified sender address on the firm domain |
+| `SMTP_HOST` | `smtp-relay.gmail.com` |
+| `SMTP_PORT` | `587` with mandatory STARTTLS |
+| `SMTP_USER` and `SMTP_PASSWORD` | Retain for inbound IMAP if used |
+| `SMTP_FROM` | `MKD Updates <updates@mkdandeker.com>` (fixed in code) |
 | `API_PUBLIC_URL` | Public API origin for leave Approve/Reject email buttons, e.g. `https://api.mkdandeker.com` (compose defaults this if unset) |
 
 ### Full stack (16 GB+) â€” copy `.env.example` â†’ `.env`
@@ -206,7 +205,7 @@ CI runs authz unit tests on every push.
 - [ ] Typesense **not** exposed on public ports (if using full compose)
 - [ ] HTTPS via `./scripts/enable-https.sh`
 - [ ] `ALLOW_STAFF_REGISTRATION=false`
-- [ ] SMTP credentials configured with a verified sender domain
+- [ ] Google relay configured and MKD Updates delivery confirmed
 - [ ] SPF, DKIM, and DMARC configured for the sender domain
 - [ ] Daily encrypted backup and off-site verification
 - [ ] Monthly restore drill recorded
@@ -226,4 +225,6 @@ CI runs authz unit tests on every push.
 
 Register the public web origin in the Google OAuth web client. Allow an External audience for personal Google accounts. Signed-in users can open Account settings and confirm their AuditIQ password to link one verified Google identity. Google login uses the linked subject only. It never creates users or changes the AuditIQ email.
 
-Gmail sending is a separate consent. For SMTP OAuth, authorize the sender for https://mail.google.com/ with offline access using the same Google OAuth client. Store the sender's refresh token as SMTP_OAUTH_REFRESH_TOKEN in the VPS smtp.env. Recreate the API, verify delivery, then remove SMTP_PASSWORD and revoke the old app password. IMAP polling requires separate configuration and does not use this SMTP refresh token.
+All outgoing messages use MKD Updates. Before switching the server, verify that updates@mkdandeker.com is a licensed Gmail user. Configure Google Workspace Gmail routing to accept registered domain users from the dedicated outbound server IP only. Require TLS and leave SMTP authentication off. The application enforces the single sender. The IP rule alone permits other registered domain senders.
+
+Set the host and port above in smtp.env and recreate the server. Test delivery to an internal account and confirm the From address. Check that replies reach the mailbox monitored by IMAP. The outgoing relay never uses mailbox passwords or OAuth tokens and has no fallback.

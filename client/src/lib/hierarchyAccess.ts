@@ -12,6 +12,13 @@ const HIERARCHY_ALLOWED_PATHS: Record<string, string[]> = {
   OFFICE_EXECUTIVE: ['/', '/documents', '/messages', '/attendance'],
 };
 
+/** Office staff can record attendance but have no audit tasks, stopwatch or staff status API. */
+export function isOfficeTrack(user: User | null | undefined): boolean {
+  const code = user?.hierarchyLevel?.code;
+  return user?.role !== 'Partner' && user?.role !== 'Admin' &&
+    (code === 'SENIOR_OFFICE_ADMIN' || code === 'OFFICE_EXECUTIVE');
+}
+
 function normalizePath(pathname: string): string {
   const path = pathname.replace(/\/$/, '') || '/';
   if (path.startsWith('/engagements/')) return '/engagements';

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import api from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
+import { isOfficeTrack } from '@/lib/hierarchyAccess';
 import { isStaffPresenceRole } from '@/lib/presence';
 import { isAttendanceEligible } from '@/lib/attendancePopup';
 import { useActivityMonitor, type ActivityStatus } from '@/hooks/useActivityMonitor';
@@ -25,18 +26,19 @@ export function ActivityTrackingProvider({ children }: { children: ReactNode }) 
   const statusRef = useRef<ActivityStatus>('offline');
 
   const enabled = Boolean(user && isStaffPresenceRole(user.role));
+  const office = isOfficeTrack(user);
   const [hasClockIn, setHasClockIn] = useState(false);
 
   const pushStatus = useCallback(
     async (status: ActivityStatus) => {
-      if (!user?.id) return;
+      if (!user?.id || office) return;
       try {
         await api.put(`/staff/${user.id}/status`, { activityStatus: status });
       } catch {
         /* admin polls /api/staff/statuses as fallback */
       }
     },
-    [user?.id]
+    [user?.id, office]
   );
 
   useActivityMonitor({
@@ -47,12 +49,14 @@ export function ActivityTrackingProvider({ children }: { children: ReactNode }) 
       void pushStatus(status);
     },
     onAway: () => {
+      if (office) return;
       void api
         .post('/stopwatch/pause')
         .then(() => notifyStopwatchChanged())
         .catch(() => {});
     },
     onReturn: () => {
+      if (office) return;
       void api
         .post('/stopwatch/resume')
         .then(() => notifyStopwatchChanged())
@@ -76,7 +80,7 @@ export function ActivityTrackingProvider({ children }: { children: ReactNode }) 
       .catch(() => setHasClockIn(false));
 
     return () => {
-      void api.put(`/staff/${user.id}/status`, { activityStatus: 'offline' }).catch(() => {});
+      void pushStatus('offline');
     };
   }, [enabled, user?.id, pushStatus]);
 

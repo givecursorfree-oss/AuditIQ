@@ -414,7 +414,7 @@ app.get('/api/health', async (_req, res) => {
   } catch {
     checks.paddleOcr = 'unreachable';
   }
-  checks.smtp = env.SMTP_HOST ? 'configured' : 'not_configured';
+  checks.smtp = env.SMTP_HOST === 'smtp-relay.gmail.com' && env.SMTP_PORT === 587 ? 'configured' : 'not_configured';
   const healthy = checks.database === 'ok';
   res.status(healthy ? 200 : 503).json({
     status: healthy ? 'ok' : 'degraded',

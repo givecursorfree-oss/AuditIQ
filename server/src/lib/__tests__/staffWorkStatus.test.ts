@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  upsert: vi.fn(),
   findFirst: vi.fn(),
   update: vi.fn(),
 }));
@@ -8,13 +9,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../prisma.js', () => ({
   default: {
     attendance: { findFirst: mocks.findFirst, update: mocks.update, create: vi.fn() },
-    staffWorkStatus: { upsert: vi.fn() },
+    staffWorkStatus: { upsert: mocks.upsert },
   },
 }));
 
-import { syncAttendanceActivity } from '../staffWorkStatus.js';
+import { syncAttendanceActivity, upsertStaffWorkStatus } from '../staffWorkStatus.js';
 
 describe('staffWorkStatus', () => {
+  it('retries a concurrent first heartbeat once with the same update', async () => {
+    mocks.upsert.mockRejectedValueOnce({ code: 'P2002' }).mockResolvedValueOnce({ userId: 'u' });
+    await expect(upsertStaffWorkStatus('u', { activityStatus: 'active' })).resolves.toEqual({ userId: 'u' });
+    expect(mocks.upsert).toHaveBeenCalledTimes(2);
+    expect(mocks.upsert.mock.calls[0]).toEqual(mocks.upsert.mock.calls[1]);
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

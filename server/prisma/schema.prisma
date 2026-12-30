@@ -216,6 +216,7 @@ model User {
 }
 
 model Firm {
+  calendarMailing CalendarMailing?
   roles        Role[]
   roleSettings FirmRoleSettings[]
   id             String   @id @default(uuid())
@@ -1968,7 +1969,32 @@ model EmailThreadMessage {
 
 // ─── Outbound email outbox ───
 
+model CalendarMailing {
+  firmId String @id
+  firm Firm @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  enabled Boolean @default(false)
+  rules String @db.Text
+  updatedBy String
+  updatedAt DateTime @updatedAt
+  issues CalendarIssue[]
+}
+
+model CalendarIssue {
+  id String @id @default(uuid())
+  firmId String
+  mailing CalendarMailing @relation(fields: [firmId], references: [firmId], onDelete: Cascade)
+  requestDate String @db.Char(10)
+  // Retained solely for historical monthly mailings.
+  document Bytes? @db.LongBlob
+  createdAt DateTime @default(now())
+  deliveries EmailOutbox[]
+  @@unique([firmId, requestDate], map: "CalendarIssue_firmId_month_key")
+}
+
 model EmailOutbox {
+  calendarIssueId String?
+  calendarIssue CalendarIssue? @relation(fields: [calendarIssueId], references: [id], onDelete: Cascade)
+  @@unique([calendarIssueId, toAddress])
   id            String    @id @default(uuid())
   clientId      String?
   client        Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)

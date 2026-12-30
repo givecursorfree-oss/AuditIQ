@@ -4,6 +4,7 @@ import type { AxiosResponse } from 'axios';
 import api from '../services/api';
 import type { DashboardData, Deadline } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { isOfficeTrack } from '@/lib/hierarchyAccess';
 import { useNavBadges } from '../context/NavBadgesContext';
 import PageLoading from '../components/layout/PageLoading';
 import { ErrorBanner } from '../components/layout/ErrorBanner';
@@ -71,13 +72,13 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [softError, setSoftError] = useState<string | null>(null);
 
+  const isFirmStaff = !isOfficeTrack(user) && ['Partner', 'Admin', 'Manager', 'Staff', 'Intern'].includes(user?.role ?? '');
   const loadDashboard = useCallback(async () => {
     setLoadError(null);
     setSoftError(null);
     const role = user?.role || '';
     const isPartnerAdmin = PARTNER_ADMIN_ROLES.includes(role);
     const isFirmLeadership = FIRM_LEADERSHIP_ROLES.includes(role);
-    const isFirmStaff = ['Partner', 'Admin', 'Manager', 'Staff', 'Intern'].includes(role);
     const showCompliance = ['Admin', 'Partner', 'Manager'].includes(role);
     if (isFirmLeadership) setActionQueueLoading(true);
 
@@ -170,7 +171,7 @@ export default function Dashboard() {
 
     setLoading(false);
     setActionQueueLoading(false);
-  }, [user?.role]);
+  }, [user?.role, isFirmStaff]);
 
   useEffect(() => {
     setLoading(true);
@@ -192,7 +193,6 @@ export default function Dashboard() {
   const isTeam = ['Manager', 'Staff', 'Intern'].includes(role);
   const isClient = role === 'Client';
   const isIntern = role === 'Intern';
-  const isFirmStaff = ['Partner', 'Admin', 'Manager', 'Staff', 'Intern'].includes(role);
   const showCompliance = ['Admin', 'Partner', 'Manager'].includes(role);
 
   const taskRows = useMemo(() => buildTaskRows(myTasks, deadlines), [myTasks, deadlines]);

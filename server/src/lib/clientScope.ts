@@ -14,45 +14,35 @@ export async function resolveClientIdForPortalUser(
   email: string,
   firmId: string | null
 ): Promise<{ clientId: string | null; clientName: string | null }> {
-  const portalByUser = await prisma.clientPortalUser.findFirst({
-    where: { userId },
-    select: { clientId: true, client: { select: { name: true } } },
-  });
-  if (portalByUser) {
-    return { clientId: portalByUser.clientId, clientName: portalByUser.client.name };
-  }
+  const denied = { clientId: null, clientName: null };
+  if (!firmId) return denied;
 
-  const portal = await prisma.clientPortalUser.findUnique({
-    where: { email },
-    select: { clientId: true, client: { select: { name: true } } },
-  });
+  const select = {
+    userId: true,
+    isActive: true,
+    clientId: true,
+    client: { select: { name: true, firmId: true, isActive: true } },
+  };
+  const portal = await prisma.clientPortalUser.findUnique({ where: { userId }, select })
+    ?? await prisma.clientPortalUser.findUnique({ where: { email }, select });
   if (portal) {
+    if (!portal.isActive || !portal.client.isActive || portal.client.firmId !== firmId ||
+        (portal.userId !== null && portal.userId !== userId)) return denied;
     return { clientId: portal.clientId, clientName: portal.client.name };
   }
 
-  if (firmId) {
-    const byContact = await prisma.client.findFirst({
-      where: { firmId, contactEmail: email, isActive: true },
-      select: { id: true, name: true },
-    });
-    if (byContact) {
-      return { clientId: byContact.id, clientName: byContact.name };
-    }
-  }
+  const contact = await prisma.client.findFirst({
+    where: { firmId, contactEmail: email, isActive: true },
+    select: { id: true, name: true },
+  });
+  if (contact) return { clientId: contact.id, clientName: contact.name };
 
-  // Legacy: single engagement membership as client contact (if ever added)
-  const memberEng = await prisma.engagementMember.findFirst({
-    where: { userId },
+  const membership = await prisma.engagementMember.findFirst({
+    where: { userId, engagement: { firmId, client: { firmId, isActive: true } } },
     select: { engagement: { select: { clientId: true, client: { select: { name: true } } } } },
   });
-  if (memberEng?.engagement?.clientId) {
-    return {
-      clientId: memberEng.engagement.clientId,
-      clientName: memberEng.engagement.client?.name ?? null,
-    };
-  }
-
-  return { clientId: null, clientName: null };
+  if (!membership) return denied;
+  return { clientId: membership.engagement.clientId, clientName: membership.engagement.client.name };
 }
 
 export const WORKFLOW_STAGES = [
@@ -163,7 +153,23 @@ export async function getClientPortalUserIds(clientId: string): Promise<string[]
     where: { clientId, isActive: true, userId: { not: null } },
     select: { userId: true },
   });
-  return rows.map((r) => r.userId!).filter(Boolean);
+  if (!rows.length) return [];
+  const client = await prisma.client.findUnique({
+    where: { id: clientId },
+    select: { firmId: true, isActive: true },
+  });
+  if (!client?.isActive) return [];
+  const users = await prisma.user.findMany({
+    where: {
+      id: { in: rows.map((row) => row.userId!) },
+      firmId: client.firmId,
+      role: 'Client',
+      isActive: true,
+      mustChangePassword: false,
+    },
+    select: { id: true },
+  });
+  return users.map((user) => user.id);
 }
 
 export async function notifyClientPortalUsers(
@@ -194,11 +200,11 @@ export async function notifyClientPortalUsers(
   });
 
   // Real-time push so the portal updates without a manual refresh.
-  // Lazy import avoids a circular dependency with the server entrypoint.
+  // Lazy import avoids a circular dependency with chat authorization.
   try {
-    const { io } = await import('../index.js');
+    const { emitChatUser } = await import('./chatRealtime.js');
     for (const userId of userIds) {
-      io.to(`user:${userId}`).emit('portal-notification', {
+      await emitChatUser(userId, 'portal-notification', {
         title: payload.title,
         message: payload.message,
         link: payload.link ?? '/client/dashboard',

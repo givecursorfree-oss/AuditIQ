@@ -61,8 +61,7 @@ const envSchema = z.object({
   SMTP_PORT: z.coerce.number().default(587),
   SMTP_USER: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   SMTP_PASSWORD: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
-  SMTP_FROM: z.string().default('AuditIQ <no-reply@auditiq.local>'),
-
+  SMTP_FROM: z.string().default('MKD Updates <updates@mkdandeker.com>'),
   // IMAP (reply trail). Reuses SMTP_USER / SMTP_PASSWORD App Password on Gmail.
   IMAP_HOST: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   IMAP_PORT: z.coerce.number().default(993),

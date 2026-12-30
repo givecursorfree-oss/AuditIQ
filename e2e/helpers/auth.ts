@@ -42,9 +42,13 @@ export async function login(page: Page, email: string) {
   await page.locator('input[type="password"]').first().fill(TEST_PASSWORD);
   const rejectCookies = page.getByRole('button', { name: 'Reject all', exact: true });
   if (await rejectCookies.isVisible()) await rejectCookies.click();
+  const signedIn = page.waitForResponse(r =>
+    r.url().endsWith('/auth/login') && r.request().method() === 'POST', { timeout: 30_000 });
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  if (email === USERS.admin.email || email === USERS.partner.email) {
-    await page.locator('#login-totp').waitFor();
+  const response = await signedIn;
+  if (!response.ok()) throw new Error(`Login failed (HTTP ${response.status()})`);
+  if ((await response.json()).twoFactorRequired) {
+    await page.locator('#login-totp').waitFor({ timeout: 15_000 });
     const key = page.locator('#mfa-setup-key');
     if (await key.isVisible()) testKeys.set(email, await key.innerText());
     const secret = testKeys.get(email) ?? (email === USERS.admin.email ? process.env.E2E_ADMIN_TOTP : process.env.E2E_PARTNER_TOTP);

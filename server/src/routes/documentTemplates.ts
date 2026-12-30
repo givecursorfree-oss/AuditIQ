@@ -12,6 +12,8 @@ import {
 } from '../lib/templateRenderer.js';
 import { scheduleEmail, sendEmail } from '../lib/emailService.js';
 import { isDataRequestCategory } from '../lib/dataRequestMail.js';
+import { RequestSenderError, resolveMailSender } from '../lib/mailSender.js';
+import { getEnv } from '../lib/env.js';
 import { buildDataRequestTeamCc, withDataRequestMailButtons } from '../lib/dataRequestSend.js';
 import { seedDocumentTemplates } from '../lib/documentTemplateSeed.js';
 
@@ -424,6 +426,9 @@ router.post(
       };
 
       if (body.scheduledAt) {
+        if (emailParams.requestAuthor) {
+          await resolveMailSender(getEnv(), emailParams.requestAuthor, tpl.category);
+        }
         const send = await prisma.templateSend.create({
           data: {
             templateId: tpl.id,
@@ -470,6 +475,10 @@ router.post(
     } catch (err) {
       if (err instanceof z.ZodError) {
         res.status(400).json({ error: 'Validation failed', details: err.errors });
+        return;
+      }
+      if (err instanceof RequestSenderError) {
+        res.status(409).json({ error: err.message });
         return;
       }
       logger.error('Send template error', { error: (err as Error).message });

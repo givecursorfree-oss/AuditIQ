@@ -9,6 +9,7 @@ import { generateEngagementLetterPdf } from '../lib/engagementLetterPdf.js';
 import { FINANCIAL_YEAR_PATTERN, isWithinDirectory, provisionClientFolders } from '../lib/folderProvisioner.js';
 import { generateSuggestedTasks, generateDataChecklist } from '../lib/suggestedTasks.js';
 import { notifyClientPortalUsers } from '../lib/clientScope.js';
+import { ensureEngagementChatRoom } from '../lib/engagementChat.js';
 import { engagementAccessWhereForUser, requireEngagementAccess, getEngagementTeamMemberIds } from '../lib/engagementAccess.js';
 import logger from '../lib/logger.js';
 import { WORKFLOW_TEMPLATES, resolveTemplateId } from '../lib/workflowCatalog.js';
@@ -17,7 +18,6 @@ import { inferDomainFromEngagementType } from '../lib/workflowEngine.js';
 import { assertTeamAssignmentAllowed, engagementHasTeam } from '../lib/letterGatePolicy.js';
 import { validateResourceAssignees } from '../lib/assigneePolicy.js';
 import { getEngagementTeam, setEngagementTeam, validateTeamUserRoles } from '../lib/engagementTeam.js';
-import { syncEngagementChatParticipants } from '../lib/engagementChat.js';
 import { computeNextCreateAt, ruleToScheduleFields } from '../lib/recurringScheduleHelpers.js';
 import { RECURRING_SCHEDULE } from '../lib/recurringScheduler.js';
 
@@ -705,31 +705,7 @@ router.patch(
 
       // Auto-create engagement chat room
       try {
-        const existingRoom = await prisma.chatRoom.findFirst({ where: { engagementId: eng.id } });
-        if (!existingRoom) {
-          const chatParticipantIds = new Set<string>();
-          if (body.partnerInChargeId) chatParticipantIds.add(body.partnerInChargeId);
-          if (body.managerId) chatParticipantIds.add(body.managerId);
-          if (body.articleAssistantId) chatParticipantIds.add(body.articleAssistantId);
-          chatParticipantIds.add(req.user!.id);
-
-          const portalUsers = await prisma.clientPortalUser.findMany({
-            where: { clientId: eng.clientId, isActive: true },
-            select: { userId: true },
-          });
-          for (const pu of portalUsers) if (pu.userId) chatParticipantIds.add(pu.userId);
-
-          await prisma.chatRoom.create({
-            data: {
-              name: eng.title,
-              type: 'group',
-              engagementId: eng.id,
-              participants: {
-                create: Array.from(chatParticipantIds).map((userId) => ({ userId })),
-              },
-            },
-          });
-        }
+        await ensureEngagementChatRoom(eng.id);
       } catch (chatErr) {
         logger.error('Failed to create engagement chat room', { error: (chatErr as Error).message });
       }
@@ -957,17 +933,6 @@ router.put(
       const assigningTeamNow = hasTeamNow;
 
       await setEngagementTeam(id, body.managerIds, body.staffIds, req.user!.id, body.partnerId);
-
-      // Keep the engagement chat room's member list in sync with the new team
-      // so reassigned staff appear (and removed staff disappear) immediately.
-      try {
-        await syncEngagementChatParticipants(id);
-      } catch (syncErr) {
-        logger.error('Failed to sync engagement chat participants', {
-          engagementId: id,
-          error: (syncErr as Error).message,
-        });
-      }
 
       if (wasInactive && assigningTeamNow && eng.letterStatus === 'signed') {
         await prisma.engagement.update({

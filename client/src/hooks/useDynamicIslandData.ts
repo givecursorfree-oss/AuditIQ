@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
+import { isOfficeTrack } from '@/lib/hierarchyAccess';
 import { useGlobalChatOptional } from '@/context/GlobalChatContext';
 import type {
   IslandNotificationPayload,
@@ -84,8 +85,9 @@ export function useDynamicIslandData() {
   const flashLinkRef = useRef<string | undefined>(undefined);
 
   const role = user?.role || '';
-  const isStaff = STAFF_ROLES.includes(role);
-  const showTasks = TASK_ROLES.includes(role);
+  const office = isOfficeTrack(user);
+  const isStaff = !office && STAFF_ROLES.includes(role);
+  const showTasks = !office && TASK_ROLES.includes(role);
 
   const loadStopwatch = useCallback(async () => {
     if (!isStaff) return;

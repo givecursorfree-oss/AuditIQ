@@ -36,13 +36,13 @@ export function staffAppUrl(path: string): string {
   return `${clientAppOrigin()}${p}`;
 }
 
-export function mailCtaButton(href: string, label: string, bg = '#2563eb'): string {
+export function mailCtaButton(href: string, label: string, bg = '#2563eb', color = '#ffffff'): string {
   const safeHref = href.replace(/"/g, '&quot;');
   const safeLabel = label
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-  return `<a href="${safeHref}" style="display:inline-block;margin:0 8px 8px 0;padding:10px 18px;background:${bg};color:#ffffff;text-decoration:none;border-radius:4px;font-family:Arial,sans-serif;font-size:14px;font-weight:600">${safeLabel}</a>`;
+  return `<a href="${safeHref}" style="display:inline-block;margin:0 8px 8px 0;padding:10px 18px;background:${bg};color:${color};text-decoration:none;border-radius:4px;font-family:Arial,sans-serif;font-size:14px;font-weight:600">${safeLabel}</a>`;
 }
 
 export function mailCtaRow(

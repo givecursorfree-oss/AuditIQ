@@ -1,3 +1,4 @@
+import { syncEngagementChatParticipants } from './engagementChat.js';
 import prisma from './prisma.js';
 
 const MANAGER_ROLES = new Set(['Partner', 'Admin', 'Manager']);
@@ -193,14 +194,7 @@ export async function setEngagementTeam(
   );
 
   await prisma.$transaction(async (tx) => {
-    await tx.engagementMember.deleteMany({
-      where: { engagementId, teamRole: { not: null } },
-    });
-
-    if (memberRows.length > 0) {
-      await tx.engagementMember.createMany({ data: memberRows, skipDuplicates: true });
-    }
-
+    // Lock the parent first so concurrent edits serialize before replacing team rows.
     await tx.engagement.update({
       where: { id: engagementId },
       data: {
@@ -212,5 +206,18 @@ export async function setEngagementTeam(
         teamLastChangedAt: new Date(),
       },
     });
+
+    await tx.engagementMember.deleteMany({
+      where: { engagementId, teamRole: { not: null } },
+    });
+
+    if (memberRows.length > 0) {
+      await tx.engagementMember.createMany({ data: memberRows, skipDuplicates: true });
+    }
+
+    await syncEngagementChatParticipants(engagementId, tx);
+  }, {
+    // After waiting for the parent lock, reconcile against the last committed roster.
+    isolationLevel: 'ReadCommitted',
   });
 }

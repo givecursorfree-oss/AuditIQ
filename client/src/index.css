@@ -581,11 +581,11 @@ mark.doc-search-hit {
 
   /* Login page only — navy brand panel */
   .login-shell .text-primary,
-  .login-shell a.text-primary {
+  .login-shell a[class~="text-primary"] {
     color: var(--color-brand-primary);
   }
 
-  .login-shell a.text-primary:hover {
+  .login-shell a[class~="text-primary"]:hover {
     color: var(--color-brand-primary-hover);
   }
 

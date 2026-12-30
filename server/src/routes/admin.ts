@@ -3,6 +3,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../index.js';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth.js';
+import { disconnectUserSockets } from '../lib/chatRealtime.js';
 import logger from '../lib/logger.js';
 import { normalizeEmail } from '../lib/emailNormalize.js';
 import type { Prisma } from '@prisma/client';
@@ -463,6 +464,10 @@ router.put('/users/:id', authorize('Partner', 'Admin', 'HR'), async (req: AuthRe
         isActive: true,
       },
     });
+
+    if (!user.isActive || passwordHash || user.role !== existing.role || user.roleId !== existing.roleId) {
+      disconnectUserSockets(id);
+    }
 
     if (passwordHash) {
       await prisma.clientPortalUser.updateMany({

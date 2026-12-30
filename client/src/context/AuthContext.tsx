@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../services/api';
+import { io, type Socket } from 'socket.io-client';
+import { resolveApiOrigin } from '@/lib/apiBase';
 import type { User } from '../types';
 import { isStaffPresenceRole } from '@/lib/presence';
 import { formatApiError, isApiNetworkFailure } from '@/lib/apiErrors';
@@ -9,6 +11,7 @@ export type LoginResult =
   | { kind: '2fa-required'; preAuthToken: string; setupKey?: string };
 
 interface AuthContextType {
+  socket: Socket | null;
   user: User | null;
   loading: boolean;
   /** Set when /auth/me fails due to network/timeout (not 401). */
@@ -32,6 +35,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [socket, setSocket] = useState<Socket | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -58,6 +62,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
     }
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const connection = io(resolveApiOrigin(), { withCredentials: true });
+    setSocket(connection);
+    connection.on('disconnect', (reason) => {
+      // Only an explicit server disconnect requires a fresh account check.
+      if (reason === 'io server disconnect') void refreshUser();
+    });
+    return () => {
+      connection.close();
+      setSocket(null);
+    };
+  }, [user?.id, user?.role, user?.roleRef?.id, refreshUser]);
 
   useEffect(() => {
     const onPresence = (e: Event) => {
@@ -138,8 +156,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user?.id, user?.role]);
 
   const value = useMemo(
-    () => ({ user, loading, sessionError, login, verifyTwoFactor, register, logout, refreshUser }),
-    [user, loading, sessionError, login, verifyTwoFactor, register, logout, refreshUser]
+    () => ({ socket, user, loading, sessionError, login, verifyTwoFactor, register, logout, refreshUser }),
+    [socket, user, loading, sessionError, login, verifyTwoFactor, register, logout, refreshUser]
   );
 
   return (

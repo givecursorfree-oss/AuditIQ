@@ -307,6 +307,7 @@ export async function runRecurringScheduler(now = new Date()): Promise<{
       });
 
       await scheduleEmail({
+        requestAuthor: { userId: schedule.createdById, firmId: firm.id },
         to: parent.client.contactEmail,
         cc: teamCc.cc,
         subject,

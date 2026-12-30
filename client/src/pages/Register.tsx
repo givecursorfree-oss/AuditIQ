@@ -440,7 +440,7 @@ function ClientRegistrationForm({ onBack }: { onBack: () => void }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
@@ -499,7 +499,7 @@ function ClientRegistrationForm({ onBack }: { onBack: () => void }) {
 
     setLoading(true);
     try {
-      await api.post('/auth/register-client', {
+      const { data } = await api.post<{ emailVerificationRequired: boolean }>('/auth/register-client', {
         email: form.email,
         password: form.password,
         firstName: form.fullName.split(' ')[0] || form.fullName,
@@ -515,7 +515,9 @@ function ClientRegistrationForm({ onBack }: { onBack: () => void }) {
         pinCode: form.pinCode,
         dateOfBirth: form.dateOfBirth || undefined,
       });
-      setSuccess(true);
+      setSuccessMessage(data.emailVerificationRequired
+        ? 'Please verify your email before signing in.'
+        : 'You can sign in now.');
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { error?: string } } })?.response?.data
@@ -526,7 +528,7 @@ function ClientRegistrationForm({ onBack }: { onBack: () => void }) {
     }
   };
 
-  if (success) {
+  if (successMessage) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface p-4">
         <div className="w-full max-w-md text-center">
@@ -541,8 +543,7 @@ function ClientRegistrationForm({ onBack }: { onBack: () => void }) {
               Account Created
             </h2>
             <p className="text-gray-500 mb-8 leading-relaxed">
-              Your account has been created. Please verify your email to
-              continue.
+              {successMessage}
             </p>
             <Link
               to="/login"

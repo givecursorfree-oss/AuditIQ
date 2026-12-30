@@ -1,6 +1,8 @@
+import { updatesRelayConfigured } from './mailSender.js';
 import prisma from './prisma.js';
 import { getEnv } from './env.js';
 import logger from './logger.js';
+import { queueComplianceRequests } from './calendarMailing.js';
 import { sendEmail, emailTemplates, processEmailOutbox } from './emailService.js';
 import { syncAllActiveDriveConnections, syncAllEngagementDriveTrees } from './driveSync.js';
 
@@ -202,19 +204,38 @@ async function sendDeadlineReminders(): Promise<void> {
 }
 
 let schedulerHandle: NodeJS.Timeout | null = null;
+let calendarHandle: NodeJS.Timeout | null = null;
+let calendarRunning = false;
+
+async function runCalendarTick() {
+  if (calendarRunning) return;
+  calendarRunning = true;
+  try {
+    if (updatesRelayConfigured(getEnv())) await queueComplianceRequests();
+    await processEmailOutbox(50, new Date(), true);
+  } catch (error) {
+    logger.error('Calendar mailing failed', { error: String(error) });
+  } finally {
+    calendarRunning = false;
+  }
+}
 
 export function startScheduler(): void {
-  if (schedulerHandle) return;
+  if (schedulerHandle || calendarHandle) return;
+  void runCalendarTick();
+  calendarHandle = setInterval(() => void runCalendarTick(), 60_000);
   const intervalMs = getEnv().SCHEDULER_INTERVAL_MIN * 60 * 1000;
   logger.info(`Starting scheduler — interval ${intervalMs / 60000} minute(s)`);
   // Stagger the first run so we don't compete with app startup
-  setTimeout(() => {
+  schedulerHandle = setTimeout(() => {
     void runScheduler();
     schedulerHandle = setInterval(() => void runScheduler(), intervalMs);
   }, 30_000);
 }
 
 export function stopScheduler(): void {
+  if (calendarHandle) clearInterval(calendarHandle);
+  calendarHandle = null;
   if (schedulerHandle) {
     clearInterval(schedulerHandle);
     schedulerHandle = null;

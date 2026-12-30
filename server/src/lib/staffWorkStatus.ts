@@ -26,7 +26,7 @@ export async function upsertStaffWorkStatus(
   const statusChanged =
     data.activityStatus !== undefined;
 
-  return prisma.staffWorkStatus.upsert({
+  const save = () => prisma.staffWorkStatus.upsert({
     where: { userId },
     create: {
       userId,
@@ -48,6 +48,13 @@ export async function upsertStaffWorkStatus(
       ...(statusChanged && { statusChangedAt: now }),
     },
   });
+  try {
+    return await save();
+  } catch (error) {
+    // Concurrent first heartbeats can both try to insert the same userId on MySQL.
+    if (typeof error !== 'object' || !error || !('code' in error) || error.code !== 'P2002') throw error;
+    return save();
+  }
 }
 
 export async function clearStaffTimerContext(userId: string) {

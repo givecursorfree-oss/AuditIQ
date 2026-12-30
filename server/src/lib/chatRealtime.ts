@@ -19,18 +19,49 @@ export function setChatIo(io: Server) {
   ioRef = io;
 }
 
-export function emitChatRoom(roomId: string, event: string, payload: unknown) {
-  ioRef?.to(`chat:${roomId}`).emit(event, payload);
-}
-
-export function emitChatUser(userId: string, event: string, payload: unknown) {
-  ioRef?.to(`user:${userId}`).emit(event, payload);
-}
-
-export function broadcastRoomsUpdated(userIds: string[]) {
-  for (const uid of userIds) {
-    emitChatUser(uid, 'chat-rooms-updated', { at: Date.now() });
+export async function emitChatRoom(roomId: string, event: string, payload: unknown) {
+  if (!ioRef) return;
+  const room = `chat:${roomId}`;
+  try {
+    const sockets = await ioRef.in(room).fetchSockets();
+    await Promise.all(sockets.map(async (socket) => {
+      const user = socket.data.user as SocketUser;
+      if (await verifyChatMember(user, roomId)) {
+        socket.emit(event, payload);
+      } else {
+        await socket.leave(room);
+      }
+    }));
+  } catch (error) {
+    logger.error('Chat delivery authorization failed', { roomId, error });
   }
+}
+
+export function disconnectUserSockets(userId: string) {
+  ioRef?.in(`user:${userId}`).disconnectSockets(true);
+}
+
+export async function emitChatUser(userId: string, event: string, payload: unknown) {
+  if (!ioRef) return;
+  try {
+    const sockets = await ioRef.in(`user:${userId}`).fetchSockets();
+    if (!sockets.length) return;
+    const user = await currentAccount(userId);
+    for (const socket of sockets) {
+      const session = socket.data.user as SocketUser;
+      if (session.id === userId && matchesSession(user, session)) {
+        socket.emit(event, payload);
+      } else {
+        socket.disconnect(true);
+      }
+    }
+  } catch (error) {
+    logger.error('Personal notification authorization failed', { userId, error });
+  }
+}
+
+export async function broadcastRoomsUpdated(userIds: string[]) {
+  await Promise.all(userIds.map((id) => emitChatUser(id, 'chat-rooms-updated', { at: Date.now() })));
 }
 
 function pruneTyping(roomId: string) {
@@ -66,24 +97,31 @@ function setTyping(roomId: string, userId: string, name: string, active: boolean
   map.set(userId, { userId, name, expires: Date.now() + TYPING_TTL_MS });
 }
 
-async function verifyChatMember(
-  userId: string,
-  role: string,
-  roomId: string
-): Promise<boolean> {
-  const p = await prisma.chatParticipant.findUnique({
-    where: { roomId_userId: { roomId, userId } },
+function currentAccount(id: string) {
+  return prisma.user.findUnique({
+    where: { id },
+    select: { email: true, firmId: true, role: true, isActive: true, mustChangePassword: true },
+  });
+}
+
+type Account = Awaited<ReturnType<typeof currentAccount>>;
+
+function matchesSession(user: Account, session: SocketUser): user is NonNullable<Account> {
+  return !!user?.isActive && !user.mustChangePassword && !!user.firmId &&
+    user.firmId === session.firmId && user.role === session.role;
+}
+
+async function verifyChatMember(session: SocketUser, roomId: string): Promise<boolean> {
+  const user = await currentAccount(session.id);
+  if (!matchesSession(user, session)) return false;
+
+  const participant = await prisma.chatParticipant.findUnique({
+    where: { roomId_userId: { roomId, userId: session.id } },
     include: { room: { select: { engagementId: true, type: true } } },
   });
-  if (!p) return false;
-
-  if (role !== 'Client') return true;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { email: true, firmId: true },
-  });
-  return clientCanAccessRoom(userId, user?.email ?? '', user?.firmId ?? null, p.room);
+  if (!participant) return false;
+  return user.role !== 'Client' ||
+    clientCanAccessRoom(session.id, user.email, user.firmId, participant.room);
 }
 
 export function registerChatSockets(io: Server) {
@@ -96,7 +134,7 @@ export function registerChatSockets(io: Server) {
     socket.join(`user:${user.id}`);
 
     socket.on('join-chat-room', async ({ roomId }, ack) => {
-      if (!roomId || !(await verifyChatMember(user.id, user.role, roomId))) {
+      if (!roomId || !(await verifyChatMember(user, roomId))) {
         ack?.({ ok: false, error: 'Access denied' });
         return;
       }
@@ -113,7 +151,7 @@ export function registerChatSockets(io: Server) {
     });
 
     socket.on('chat-typing', async ({ roomId, active, displayName }) => {
-      if (!roomId || !(await verifyChatMember(user.id, user.role, roomId))) return;
+      if (!roomId || !(await verifyChatMember(user, roomId))) return;
       const u = user as SocketUser & { firstName?: string; lastName?: string; email?: string };
       const name =
         displayName ||
@@ -163,16 +201,15 @@ export function resolveMentionedUserIds(
       continue;
     }
     const lower = token.toLowerCase();
-    for (const p of participants) {
-      const full = `${p.user.firstName} ${p.user.lastName}`.trim().toLowerCase();
-      const first = p.user.firstName.toLowerCase();
-      if (
-        (full === lower || first === lower || full.startsWith(lower)) &&
-        p.userId !== senderId
-      ) {
-        ids.add(p.userId);
-      }
-    }
+    // A second word may be a surname or the start of the message.
+    const exact = participants.filter((p) =>
+      `${p.user.firstName} ${p.user.lastName}`.trim().toLowerCase() === lower
+    );
+    const first = lower.split(/\s+/)[0];
+    const matches = exact.length ? exact : participants.filter((p) =>
+      p.user.firstName.toLowerCase() === first
+    );
+    if (matches.length === 1 && matches[0].userId !== senderId) ids.add(matches[0].userId);
   }
   return [...ids];
 }
@@ -186,12 +223,18 @@ export async function notifyMentions(params: {
   participants: MentionParticipant[];
   isClient: boolean;
 }) {
-  const mentioned = resolveMentionedUserIds(
+  const candidates = resolveMentionedUserIds(
     params.content,
     params.participants,
     params.senderId
   );
-  if (mentioned.length === 0) return;
+  if (!candidates.length) return;
+  const recipients = await prisma.user.findMany({
+    where: { id: { in: candidates }, isActive: true, mustChangePassword: false },
+    select: { id: true },
+  });
+  const mentioned = recipients.map((user) => user.id);
+  if (!mentioned.length) return;
 
   const link = params.isClient ? '/client/messages' : '/messages';
   const preview = params.content.slice(0, 120);
@@ -208,7 +251,7 @@ export async function notifyMentions(params: {
   });
 
   for (const userId of mentioned) {
-    emitChatUser(userId, 'chat-mention', {
+    await emitChatUser(userId, 'chat-mention', {
       roomId: params.roomId,
       messageId: params.messageId,
       from: params.senderName,

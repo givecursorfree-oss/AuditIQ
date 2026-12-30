@@ -70,7 +70,7 @@ async function emitRoomRefresh(roomId: string) {
     where: { roomId },
     select: { userId: true },
   });
-  broadcastRoomsUpdated(parts.map((p) => p.userId));
+  await broadcastRoomsUpdated(parts.map((p) => p.userId));
 }
 
 // GET /api/chat/rooms — list rooms the user is in
@@ -342,7 +342,7 @@ router.post('/rooms/:roomId/messages', async (req: AuthRequest, res: Response): 
 
     const senderName = `${message.sender.firstName} ${message.sender.lastName}`.trim();
     const payload = formatMessagePayload(message);
-    emitChatRoom(roomId, 'chat-message', payload);
+    await emitChatRoom(roomId, 'chat-message', payload);
     await emitRoomRefresh(roomId);
 
     await notifyMentions({
@@ -430,7 +430,7 @@ router.post('/rooms/:roomId/messages/file', upload.single('file'), async (req: A
 
     await touchLastSeen(userId);
     const payload = formatMessagePayload(message);
-    emitChatRoom(roomId, 'chat-message', payload);
+    await emitChatRoom(roomId, 'chat-message', payload);
     await emitRoomRefresh(roomId);
 
     res.status(201).json(payload);
@@ -616,16 +616,36 @@ router.post('/rooms/:roomId/messages/:msgId/forward', async (req: AuthRequest, r
 
 // ─── Pin / Unpin Messages ───
 
+router.use(
+  ['pin', 'star', 'reactions'].map(action => `/rooms/:roomId/messages/:msgId/${action}`),
+  async (req: AuthRequest, res, next) => {
+    try {
+      const { roomId, msgId } = req.params;
+      if (!(await requireChatRoomAccess(req, res, roomId))) return;
+      const message = await prisma.chatMessage.findFirst({
+        where: { id: msgId, roomId },
+        select: { id: true },
+      });
+      if (!message) {
+        res.status(404).json({ error: 'Message not found' });
+        return;
+      }
+      next();
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 // POST /api/chat/rooms/:roomId/messages/:msgId/pin
 router.post('/rooms/:roomId/messages/:msgId/pin', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { roomId, msgId } = req.params;
 
-    await prisma.chatPinnedMessage.create({
-      data: {
-        roomId,
-        messageId: msgId,
-      },
+    await prisma.chatPinnedMessage.upsert({
+      where: { roomId_messageId: { roomId, messageId: msgId } },
+      create: { roomId, messageId: msgId },
+      update: {},
     });
 
     res.status(201).json({ success: true });
@@ -654,10 +674,12 @@ router.delete('/rooms/:roomId/messages/:msgId/pin', async (req: AuthRequest, res
 // GET /api/chat/rooms/:roomId/pinned
 router.get('/rooms/:roomId/pinned', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    if (!(await requireChatRoomAccess(req, res, req.params.roomId))) return;
     const pins = await prisma.chatPinnedMessage.findMany({
-      where: { roomId: req.params.roomId },
+      where: { roomId: req.params.roomId, message: { roomId: req.params.roomId } },
       include: {
         message: {
+          omit: { fileData: true },
           include: { sender: { select: { firstName: true, lastName: true } } },
         },
       },
@@ -967,8 +989,16 @@ router.get('/search', async (req: AuthRequest, res: Response): Promise<void> => 
 // GET /api/chat/starred — user's starred messages (WhatsApp-style)
 router.get('/starred', async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const { id: userId, role, email, firmId } = req.user!;
+    const allowed = role === 'Client' ? await getClientEngagementIds(userId, email, firmId) : null;
     const stars = await prisma.chatMessageStar.findMany({
-      where: { userId: req.user!.id },
+      where: {
+        userId,
+        message: { room: {
+          participants: { some: { userId } },
+          ...(allowed && { engagementId: { in: allowed }, type: { not: 'direct' } }),
+        } },
+      },
       orderBy: { starredAt: 'desc' },
       take: 100,
       include: {
@@ -980,7 +1010,7 @@ router.get('/starred', async (req: AuthRequest, res: Response): Promise<void> =>
     });
     res.json(
       stars.map((s) => ({
-        roomId: s.roomId,
+        roomId: s.message.roomId,
         starredAt: s.starredAt.toISOString(),
         message: formatMessagePayload(s.message, { starredByMe: true }),
       }))
@@ -1087,9 +1117,6 @@ router.post('/rooms/:roomId/messages/:msgId/reactions', async (req: AuthRequest,
     const userId = req.user!.id;
     const { emoji } = z.object({ emoji: z.enum(CHAT_REACTIONS) }).parse(req.body);
 
-    const participant = await requireChatRoomAccess(req, res, roomId);
-    if (!participant) return;
-
     const reaction = await prisma.chatMessageReaction.upsert({
       where: { messageId_userId: { messageId: msgId, userId } },
       create: { messageId: msgId, userId, emoji },
@@ -1097,7 +1124,7 @@ router.post('/rooms/:roomId/messages/:msgId/reactions', async (req: AuthRequest,
       include: { user: { select: { firstName: true, lastName: true } } },
     });
 
-    emitChatRoom(roomId, 'chat-reaction', { messageId: msgId, roomId, reaction });
+    await emitChatRoom(roomId, 'chat-reaction', { messageId: msgId, roomId, reaction });
     res.status(201).json(reaction);
   } catch (err) {
     if (err instanceof z.ZodError) {
@@ -1118,7 +1145,7 @@ router.delete('/rooms/:roomId/messages/:msgId/reactions', async (req: AuthReques
       where: { messageId: msgId, userId },
     });
 
-    emitChatRoom(roomId, 'chat-reaction', { messageId: msgId, roomId, removed: true, userId });
+    await emitChatRoom(roomId, 'chat-reaction', { messageId: msgId, roomId, removed: true, userId });
     res.json({ success: true });
   } catch (err) {
     logger.error('Failed to remove reaction', { error: (err as Error).message });

@@ -1,11 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { currentCode, TEST_PASSWORD } from './helpers/auth';
 
-test('lost device requires a saved code and replacement authenticator', async ({ page, context, baseURL }) => {
+test('lost device requires a saved code and replacement authenticator', async ({ context, baseURL }) => {
   test.skip(process.env.E2E_DISPOSABLE_MFA !== '1' || baseURL !== 'http://localhost:5173',
     'Requires a fresh recovery-test@example.test admin in a disposable local database');
+  let page: import('@playwright/test').Page;
   const signIn = async () => {
+    // A pending dashboard redirect must not interrupt the next login.
+    await page?.close();
     await context.clearCookies();
+    page = await context.newPage();
     await page.goto('/login');
     await page.locator('input[type=email]').first().fill('recovery-test@example.test');
     await page.locator('input[type=password]').first().fill(TEST_PASSWORD);

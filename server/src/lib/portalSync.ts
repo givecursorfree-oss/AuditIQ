@@ -294,6 +294,7 @@ export async function syncClientNotices(clientId: string, firmId?: string): Prom
   }
 
   let upserted = 0;
+  const issues: string[] = [];
   for (const entry of entries) {
     const portalKind: PortalKind =
       entry.portalName === 'GST'
@@ -321,6 +322,10 @@ export async function syncClientNotices(clientId: string, firmId?: string): Prom
           ? await provider.fetchTRACES(creds)
           : await provider.fetchITNotices(creds);
 
+    if (result.message) {
+      issues.push(portalKind + ' — ' + result.message);
+      continue;
+    }
     for (const n of result.notices) {
       const saved = await upsertGovernmentNotice(clientId, portalKind, n);
       if (saved) upserted++;
@@ -332,5 +337,5 @@ export async function syncClientNotices(clientId: string, firmId?: string): Prom
     });
   }
 
-  return { synced: upserted, configured: true };
+  return { synced: upserted, configured: true, message: issues.join(' ') || undefined };
 }

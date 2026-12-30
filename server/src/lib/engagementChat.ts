@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import prisma from './prisma.js';
 
 /** Ensure an engagement-linked group chat exists; returns room id or null. */
@@ -14,6 +15,7 @@ export async function ensureEngagementChatRoom(engagementId: string): Promise<st
       id: true,
       title: true,
       clientId: true,
+      members: { select: { userId: true } },
       partnerInChargeId: true,
       managerId: true,
       articleAssistantId: true,
@@ -21,7 +23,7 @@ export async function ensureEngagementChatRoom(engagementId: string): Promise<st
   });
   if (!engagement) return null;
 
-  const participantIds = new Set<string>();
+  const participantIds = new Set(engagement.members.map(m => m.userId));
   if (engagement.partnerInChargeId) participantIds.add(engagement.partnerInChargeId);
   if (engagement.managerId) participantIds.add(engagement.managerId);
   if (engagement.articleAssistantId) participantIds.add(engagement.articleAssistantId);
@@ -53,23 +55,19 @@ export async function ensureEngagementChatRoom(engagementId: string): Promise<st
   return room.id;
 }
 
-/**
- * Reconcile an engagement chat room's participants with the current team.
- * ensureEngagementChatRoom only sets participants on first creation, so when
- * the team is reassigned the room's member list goes stale — newly assigned
- * staff can't see the chat and removed staff linger. This adds the current
- * team + active client portal users and removes firm users no longer on the
- * team (client portal users are always kept).
- */
-export async function syncEngagementChatParticipants(engagementId: string): Promise<void> {
-  const room = await prisma.chatRoom.findFirst({
+/** Keep the room aligned with the assigned team and active portal users. */
+export async function syncEngagementChatParticipants(
+  engagementId: string,
+  db: Prisma.TransactionClient = prisma
+): Promise<void> {
+  const room = await db.chatRoom.findFirst({
     where: { engagementId },
     select: { id: true },
   });
   // No room yet — it will be created with the correct team on first message.
   if (!room) return;
 
-  const engagement = await prisma.engagement.findUnique({
+  const engagement = await db.engagement.findUnique({
     where: { id: engagementId },
     select: {
       clientId: true,
@@ -90,7 +88,7 @@ export async function syncEngagementChatParticipants(engagementId: string): Prom
   if (engagement.articleAssistantId) firmDesired.add(engagement.articleAssistantId);
   for (const m of engagement.members) firmDesired.add(m.userId);
 
-  const portalUsers = await prisma.clientPortalUser.findMany({
+  const portalUsers = await db.clientPortalUser.findMany({
     where: { clientId: engagement.clientId, isActive: true },
     select: { userId: true },
   });
@@ -98,7 +96,7 @@ export async function syncEngagementChatParticipants(engagementId: string): Prom
     portalUsers.map((p) => p.userId).filter((id): id is string => Boolean(id))
   );
 
-  const existing = await prisma.chatParticipant.findMany({
+  const existing = await db.chatParticipant.findMany({
     where: { roomId: room.id },
     select: { userId: true },
   });
@@ -107,20 +105,27 @@ export async function syncEngagementChatParticipants(engagementId: string): Prom
   const desired = new Set<string>([...firmDesired, ...clientUserIds]);
 
   const toAdd = [...desired].filter((id) => !existingIds.has(id));
-  // Only remove firm users who left the team — never auto-remove client users.
-  const toRemove = [...existingIds].filter(
-    (id) => !desired.has(id) && !clientUserIds.has(id)
-  );
+  const toRemove = [...existingIds].filter((id) => !desired.has(id));
 
+  if (toRemove.length > 0) {
+    try {
+      await db.chatParticipant.deleteMany({
+        where: { roomId: room.id, userId: { in: toRemove } },
+      });
+    } catch (error) {
+      // A failed transaction must roll back. Standalone reconciliation can retry by key.
+      if (db !== prisma) throw error;
+      for (const userId of toRemove) {
+        await db.chatParticipant.delete({
+          where: { roomId_userId: { roomId: room.id, userId } },
+        });
+      }
+    }
+  }
   if (toAdd.length > 0) {
-    await prisma.chatParticipant.createMany({
+    await db.chatParticipant.createMany({
       data: toAdd.map((userId) => ({ roomId: room.id, userId })),
       skipDuplicates: true,
-    });
-  }
-  if (toRemove.length > 0) {
-    await prisma.chatParticipant.deleteMany({
-      where: { roomId: room.id, userId: { in: toRemove } },
     });
   }
 }

@@ -1,4 +1,4 @@
-import { resolveMailSender, type RequestAuthor } from './mailSender.js';
+import { resolveMailSender, updatesRelayConfigured, type RequestAuthor } from './mailSender.js';
 import prisma from './prisma.js';
 import { getEnv } from './env.js';
 import logger from './logger.js';
@@ -8,10 +8,11 @@ import {
   normalizeMessageId,
 } from './dataRequestMail.js';
 import { mailCtaButton, staffAppUrl } from './mailCta.js';
+import { activeContacts, contactFields, contactsFor, indiaClock } from './calendarMailing.js';
 
 // Immediate sends go through SMTP. Future sends are persisted in EmailOutbox
 // and delivered by the scheduler with retry/backoff.
-// Gmail SMTP (smtp.gmail.com + SMTP_USER) also stores a copy in that mailbox's Sent folder.
+// All outgoing messages use the MKD Updates relay.
 
 export interface EmailParams {
   requestAuthor?: RequestAuthor;
@@ -102,9 +103,6 @@ export function buildSmtpTransportOptions(env: {
 
 let transporter: SmtpTransport | null = null;
 let nodemailerApi: NodemailerApi | null = null;
-/** True when SMTP_HOST is unset and development mail goes to the Ethereal catcher. */
-let devInbox = false;
-
 async function loadNodemailer(): Promise<NodemailerApi> {
   if (nodemailerApi) return nodemailerApi;
   const mod = (await import('nodemailer' as string)) as NodemailerApi & { default?: NodemailerApi };
@@ -117,83 +115,54 @@ async function loadNodemailer(): Promise<NodemailerApi> {
 }
 
 async function getTransporter(): Promise<SmtpTransport> {
-  if (transporter) return transporter;
   const env = getEnv();
-  const nm = await loadNodemailer();
-  try {
-    if (env.SMTP_HOST) {
-      transporter = nm.createTransport(
-        buildSmtpTransportOptions({
-          SMTP_HOST: env.SMTP_HOST,
-          SMTP_PORT: env.SMTP_PORT,
-          SMTP_USER: env.SMTP_USER,
-          SMTP_PASSWORD: env.SMTP_PASSWORD,
-          SMTP_OAUTH_REFRESH_TOKEN: env.SMTP_OAUTH_REFRESH_TOKEN,
-          GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID,
-          GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET,
-        })
-      );
-      devInbox = false;
-      return transporter;
-    }
-    if (env.NODE_ENV === 'production') {
-      throw new Error('SMTP is not configured');
-    }
-    // ponytail: Ethereal is a catch-all inbox, not delivery to the recipient. Upgrade path: set SMTP_HOST.
-    const account = await nm.createTestAccount();
-    transporter = nm.createTransport({
-      host: 'smtp.ethereal.email',
-      port: 587,
-      secure: false,
-      requireTLS: true,
-      auth: { user: account.user, pass: account.pass },
-      connectionTimeout: 15_000,
-      greetingTimeout: 15_000,
-      socketTimeout: 20_000,
-    });
-    devInbox = true;
-    logger.warn('SMTP_HOST is not set. Outbound mail is captured by the Ethereal test inbox.');
-    return transporter;
-  } catch (err) {
-    transporter = null;
-    const message = (err as Error).message;
-    if (message === 'SMTP is not configured' || message.startsWith('SMTP_USER')) throw err;
-    logger.error('Failed to create SMTP transporter', { error: message });
-    throw new Error('Unable to initialize SMTP transport');
+  const localCapture = env.NODE_ENV !== 'production' &&
+    (env.SMTP_HOST === '127.0.0.1' || env.SMTP_HOST === 'localhost');
+  if (!updatesRelayConfigured(env) && !localCapture) {
+    throw new Error('SMTP is not configured for MKD Updates. Set SMTP_HOST=smtp-relay.gmail.com and SMTP_PORT=587.');
   }
+  if (!transporter) {
+    const nm = await loadNodemailer();
+    // The existing mailbox credentials are reserved for incoming IMAP only.
+    transporter = nm.createTransport({
+      ...buildSmtpTransportOptions({ SMTP_HOST: env.SMTP_HOST!, SMTP_PORT: env.SMTP_PORT }),
+      tls: { minVersion: 'TLSv1.2', rejectUnauthorized: true },
+    });
+  }
+  return transporter;
 }
 
-export async function verifySmtp(): Promise<'ok' | 'dev' | 'missing'> {
-  const tx = await getTransporter();
-  await tx.verify();
-  if (devInbox) {
-    logger.warn('Set SMTP_HOST, SMTP_USER, and SMTP_PASSWORD to deliver mail to real inboxes.');
-    return 'dev';
-  }
-  logger.info('SMTP connection verified');
+export async function verifySmtp(): Promise<'ok'> {
+  await (await getTransporter()).verify();
+  logger.info('MKD Updates SMTP connection verified');
   return 'ok';
 }
 
 /**
  * Sends an email directly through SMTP. Every attempt is recorded as sent or
  * failed; this service deliberately does not create queued mail records.
- * Authenticated Gmail SMTP keeps the message in the mailbox Sent folder.
  */
-export async function sendEmail(
-  params: EmailParams
+export async function sendEmail(params: EmailParams) {
+  return deliverEmail(params, false);
+}
+
+async function deliverEmail(
+  params: EmailParams,
+  calendarDelivery: boolean
 ): Promise<{ id: string; status: string; previewUrl?: string; messageId?: string }> {
+  if (calendarDelivery !== (params.templateKey === 'compliance-request')) {
+    throw new Error('Compliance requests require a scheduled compliance delivery');
+  }
   const env = getEnv();
-  const sender = await resolveMailSender(env, params.requestAuthor);
+  const sender = await resolveMailSender(env, params.requestAuthor, params.templateKey);
   const messageId =
     normalizeMessageId(params.messageId) ||
     buildStableMessageId(messageIdDomainFromAddress(sender || env.SMTP_USER));
-  const gmailSentCopy = (env.SMTP_HOST || '').toLowerCase().includes('gmail.com');
   const metaBase: Record<string, unknown> = {
     ...(params.metadata || {}),
     messageId,
     sender,
     ...(params.teamUserIds?.length ? { teamUserIds: params.teamUserIds } : {}),
-    ...(gmailSentCopy ? { gmailSentCopy: true } : {}),
   };
   const paramsWithMeta: EmailParams = { ...params, messageId, metadata: metaBase };
 
@@ -212,11 +181,6 @@ export async function sendEmail(
     });
     const resolvedId = normalizeMessageId(info.messageId) || messageId;
     metaBase.messageId = resolvedId;
-    const preview = devInbox ? nodemailerApi?.getTestMessageUrl(info) : undefined;
-    const previewUrl = typeof preview === 'string' ? preview : undefined;
-    if (previewUrl) {
-      logger.info('Email captured by the test inbox', { to: params.to, subject: params.subject, previewUrl });
-    }
     const log = await createCommsLog(
       { ...paramsWithMeta, messageId: resolvedId, metadata: metaBase },
       'sent',
@@ -237,7 +201,7 @@ export async function sendEmail(
     }).catch((err) =>
       logger.warn('Outbound thread record failed', { error: (err as Error).message, messageId: resolvedId })
     );
-    return { id: log.id, status: 'sent', previewUrl, messageId: resolvedId };
+    return { id: log.id, status: 'sent', messageId: resolvedId };
   } catch (err) {
     const msg = (err as Error).message;
     logger.error('Email delivery failed', { error: msg, to: params.to });
@@ -374,16 +338,21 @@ const OUTBOX_STALE_PROCESSING_MS = 15 * 60 * 1000;
 
 export async function processEmailOutbox(
   limit = 25,
-  now = new Date()
+  now = new Date(),
+  calendarsOnly = false
 ): Promise<{ processed: number; sent: number; failed: number; retried: number }> {
   const staleCutoff = new Date(now.getTime() - OUTBOX_STALE_PROCESSING_MS);
   await prisma.emailOutbox.updateMany({
-    where: { status: 'processing', lastAttemptAt: { lt: staleCutoff } },
+    where: {
+      status: 'processing', lastAttemptAt: { lt: staleCutoff },
+      ...(calendarsOnly ? { calendarIssueId: { not: null } } : {}),
+    },
     data: { status: 'scheduled' },
   });
 
   const due = await prisma.emailOutbox.findMany({
     where: {
+      ...(calendarsOnly ? { calendarIssueId: { not: null } } : {}),
       status: 'scheduled',
       scheduledAt: { lte: now },
       OR: [{ retryAt: null }, { retryAt: { lte: now } }],
@@ -411,6 +380,26 @@ export async function processEmailOutbox(
 
     const metadata = parseJsonObject(outbox.metadata);
     try {
+      let attachments = parseAttachments(outbox.attachments);
+      if (outbox.calendarIssueId) {
+        const issue = await prisma.calendarIssue.findUniqueOrThrow({
+          where: { id: outbox.calendarIssueId },
+          select: { firmId: true, requestDate: true, mailing: { select: { enabled: true } } },
+        });
+        const client = outbox.clientId && await prisma.client.findFirst({
+          where: { id: outbox.clientId, ...activeContacts(issue.firmId) },
+          select: contactFields,
+        });
+        const clock = indiaClock(now);
+        if (!issue.mailing.enabled || !client || !contactsFor(client).has(outbox.toAddress) ||
+            outbox.templateKey !== 'compliance-request' || issue.requestDate !== clock.date || !clock.ready) {
+          await prisma.emailOutbox.update({
+            where: { id: outbox.id }, data: { status: 'cancelled', errorMessage: 'Request expired, disabled or contact changed' },
+          });
+          continue;
+        }
+        attachments = undefined;
+      }
       const teamUserIds = Array.isArray(metadata.teamUserIds)
         ? metadata.teamUserIds.filter((x): x is string => typeof x === 'string')
         : undefined;
@@ -418,19 +407,20 @@ export async function processEmailOutbox(
       if (author !== undefined && (!author || typeof author.userId !== 'string' || typeof author.firmId !== 'string')) {
         throw new Error('Invalid scheduled request author');
       }
-      await sendEmail({
+      await deliverEmail({
+        ...(outbox.calendarIssueId && { messageId: '<calendar-' + outbox.id + '@mkdandeker.com>' }),
         requestAuthor: author as RequestAuthor | undefined,
         to: outbox.toAddress,
-        cc: outbox.ccAddress ?? undefined,
+        cc: outbox.calendarIssueId ? undefined : outbox.ccAddress ?? undefined,
         subject: outbox.subject,
         body: outbox.body,
         clientId: outbox.clientId ?? undefined,
         engagementId: outbox.engagementId ?? undefined,
         templateKey: outbox.templateKey,
         metadata: { ...metadata, outboxId: outbox.id },
-        attachments: parseAttachments(outbox.attachments),
+        attachments,
         teamUserIds,
-      });
+      }, Boolean(outbox.calendarIssueId));
       await prisma.emailOutbox.update({
         where: { id: outbox.id },
         data: { status: 'sent', sentAt: now, retryAt: null, errorMessage: null },

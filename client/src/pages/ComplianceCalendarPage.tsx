@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import api from '../services/api';
 import { AppPageContainer } from '../components/layout/AppPageContainer';
 import PageHeader from '../components/layout/PageHeader';
+import CalendarMailingPanel from '../components/CalendarMailingPanel';
+import { useAuth } from '../context/AuthContext';
 import { PanelCard } from '../components/layout/PanelCard';
 import {
   Select,
@@ -47,6 +49,7 @@ function exportIcs(item: CalItem) {
 }
 
 export default function ComplianceCalendarPage() {
+  const { user } = useAuth();
   const [domain, setDomain] = useState<'all' | 'DT' | 'IDT'>('all');
   const [view, setView] = useState<'calendar' | 'list'>('calendar');
   const [items, setItems] = useState<CalItem[]>([]);
@@ -75,6 +78,7 @@ export default function ComplianceCalendarPage() {
   return (
     <AppPageContainer>
       <PageHeader title="Compliance calendar" description="Statutory and engagement deadlines" />
+      {(user?.role === 'Partner' || user?.role === 'Admin') && <CalendarMailingPanel />}
       {loadError && <p className="text-sm text-destructive mb-4">{loadError}</p>}
       <div className="flex flex-wrap gap-3 mb-4 items-center">
         <Select value={domain} onValueChange={(v) => setDomain(v as typeof domain)}>
