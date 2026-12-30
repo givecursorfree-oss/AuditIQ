@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import { isAxiosError } from 'axios';
 import api from '@/services/api';
 
@@ -19,11 +19,17 @@ export default function CalendarMailingPanel() {
   const [rules, setRules] = useState('');
   const [month, setMonth] = useState('');
   const [enabled, setEnabled] = useState(false);
-  const [messages, setMessages] = useState<{ date: string; label: string; subject: string; body: string }[]>([]);
-  const [selected, setSelected] = useState(0);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState(false);
+  type View = {
+    messages: { date: string; label: string; subject: string; body: string }[];
+    selected: number;
+    error: string;
+    notice: string;
+    busy: boolean;
+  };
+  const [{ messages, selected, error, notice, busy }, update] = useReducer(
+    (state: View, change: Partial<View>) => ({ ...state, ...change }),
+    { messages: [], selected: 0, error: '', notice: '', busy: false }
+  );
 
   async function load() {
     const { data } = await api.get<Settings>(path);
@@ -32,27 +38,23 @@ export default function CalendarMailingPanel() {
     setMonth(previous => previous || data.today.slice(0, 7));
     setEnabled(data.enabled);
   }
-  useEffect(() => { void load().catch(() => setError('Unable to load mailing settings.')); }, []);
+  useEffect(() => { void load().catch(() => update({ error: 'Unable to load mailing settings.' })); }, []);
 
   async function run(action: 'save' | 'preview') {
-    setBusy(true);
-    setNotice('');
-    setError('');
+    update({ busy: true, notice: '', error: '' });
     try {
       if (action === 'save') {
         await api.put(path, { rules, enabled });
         await load();
-        setNotice(enabled ? 'Date-based requests enabled.' : 'Saved. Automatic delivery is off.');
+        update({ notice: enabled ? 'Date-based requests enabled.' : 'Saved. Automatic delivery is off.' });
       } else {
         const { data } = await api.post<typeof messages>(path + '/preview', { rules, month });
-        setMessages(data);
-        setSelected(0);
-        if (!data.length) setNotice('No requests are scheduled for this month.');
+        update({ messages: data, selected: 0, notice: data.length ? '' : 'No requests are scheduled for this month.' });
       }
     } catch (e) {
       const data = isAxiosError(e) ? e.response?.data : null;
-      setError(data?.error || 'Unable to complete this action. Check the email preview and try again.');
-    } finally { setBusy(false); }
+      update({ error: data?.error || 'Unable to complete this action. Check the email preview and try again.' });
+    } finally { update({ busy: false }); }
   }
 
   if (!config) return error ? <p role="alert">{error}</p> : null;
@@ -70,17 +72,17 @@ export default function CalendarMailingPanel() {
       <p id="mailing-help">Enter one item per line, for example <code>7 TDS payment | Payment challan</code>. Use a date such as 2027-01-07 to replace that day's monthly requests, or 2027-01-07 - to skip it.</p>
       <p>Use [quarter] for January, April, July and October, or [interim] for the other months. {'{previous}'} and {'{month}'} insert the previous and current months.</p>
       <textarea id="mailing-rules" aria-describedby="mailing-help" className="w-full rounded-lg border bg-background p-3 font-mono text-sm" rows={10}
-        maxLength={12000} value={rules} disabled={busy} onChange={e => { setRules(e.target.value); setMessages([]); setNotice(''); }} />
+        maxLength={12000} value={rules} disabled={busy} onChange={e => { setRules(e.target.value); update({ messages: [], notice: '' }); }} />
       <div className="flex flex-wrap items-center gap-3">
-        <input type="month" aria-label="Preview month" className="rounded border bg-background p-2" value={month}
-          onChange={e => { setMonth(e.target.value); setMessages([]); }} />
-        <button className="btn-secondary" disabled={busy || !month} onClick={() => run('preview')}>Preview requests</button>
+        <input disabled={busy} type="month" aria-label="Preview month" className="rounded border bg-background p-2" value={month}
+          onChange={e => { setMonth(e.target.value); update({ messages: [], notice: '' }); }} />
+        <button type="button" className="btn-secondary" disabled={busy || !month} onClick={() => run('preview')}>Preview requests</button>
       </div>
       {message && <div className="space-y-3">
         <p>{messages.length} request dates · Select a date to review its email</p>
         <div className="flex flex-wrap gap-2">{messages.map((item, i) =>
           <button key={item.date} type="button" aria-pressed={selected === i}
-            className={selected === i ? 'btn-primary' : 'btn-secondary'} onClick={() => setSelected(i)}>{item.label}</button>
+            className={selected === i ? 'btn-primary' : 'btn-secondary'} onClick={() => update({ selected: i })}>{item.label}</button>
         )}</div>
         <strong className="block">{message.subject}</strong>
         <iframe title="Request email preview" sandbox="" className="h-[32rem] w-full rounded-lg border bg-white" srcDoc={message.body} />
@@ -90,9 +92,9 @@ export default function CalendarMailingPanel() {
       <div className="flex flex-wrap items-center gap-4">
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={enabled} disabled={busy || (!config.smtpConfigured && !enabled)}
-            onChange={e => { setEnabled(e.target.checked); setNotice(''); }} />Enable scheduled requests
+            onChange={e => { setEnabled(e.target.checked); update({ notice: '' }); }} />Enable scheduled requests
         </label>
-        <button className="btn-primary" disabled={busy} onClick={() => run('save')}>Save request settings</button>
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => run('save')}>Save request settings</button>
       </div>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {notice && <p role="status">{notice}</p>}
