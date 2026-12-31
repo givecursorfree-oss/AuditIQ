@@ -2337,6 +2337,20 @@ model DeptVisitClaim {
 
 // ─── GST portal notices (Excel import + hosted edits) ───
 
+model GstWatch {
+  operatorId String @id
+  firmId String
+  clientId String
+  gstin String @db.Char(15)
+  generation String
+  state String
+  heartbeat DateTime?
+  nextAt DateTime?
+  lastAt DateTime?
+  result String?
+  updatedAt DateTime @updatedAt
+}
+
 model ClientGstNotice {
   id             String   @id @default(uuid())
   firmId         String

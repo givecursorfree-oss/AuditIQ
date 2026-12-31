@@ -1,0 +1,20 @@
+services:
+  gst-watch:
+    image: auditiq-gst-watch:local
+    build:
+      context: ./ops/gst-worker
+      args:
+        BASE_IMAGE: ${GST_BASE_IMAGE:-auditiq-server:latest}
+    restart: unless-stopped
+    init: true
+    shm_size: 256m
+    mem_limit: 1100m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DATABASE_URL: mysql://audit_gst_worker:${GST_DB_PASSWORD:?Missing worker database password}@db:3306/auditiq?connection_limit=3
+      GST_OPERATOR_EMAIL: ${GST_OPERATOR_EMAIL:?Missing operator}
+    volumes:
+      - /etc/auditiq/gst/vnc:/run/gst-vnc:ro
+    ports:
+      - "127.0.0.1:5991:5900"

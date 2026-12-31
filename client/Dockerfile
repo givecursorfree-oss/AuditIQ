@@ -6,6 +6,7 @@ COPY package.json package-lock.json* ./
 RUN npm ci
 
 COPY . .
+ARG VITE_OFFICE_ENABLED=false
 RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build
 
 # ── Stage 2: Serve with Nginx ──

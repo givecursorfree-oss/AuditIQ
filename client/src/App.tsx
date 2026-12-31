@@ -73,6 +73,7 @@ const BillingPending = lazyRetry(() => import('./pages/BillingPending'));
 const Timesheets = lazyRetry(() => import('./pages/Timesheets'));
 const ComplianceCalendarPage = lazyRetry(() => import('./pages/ComplianceCalendarPage'));
 const NoticesDashboard = lazyRetry(() => import('./pages/NoticesDashboard'));
+const Office = lazyRetry(() => import('./pages/Office'));
 const NoticeDetail = lazyRetry(() => import('./pages/NoticeDetail'));
 const StaffSchedulePage = lazyRetry(() => import('./pages/StaffSchedulePage'));
 const ClaimsPending = lazyRetry(() => import('./pages/claims/ClaimsPending'));
@@ -232,6 +233,7 @@ export default function App() {
                   <Route path="/billing/pending" element={<BillingPending />} />
                   <Route path="/timesheets" element={<Timesheets />} />
                   <Route path="/notices" element={<NoticesDashboard />} />
+                  {import.meta.env.VITE_OFFICE_ENABLED === 'true' && <Route path="/office" element={<Office />} />}
                   <Route path="/notices/:id" element={<NoticeDetail />} />
                   <Route path="/portals/credentials" element={<Navigate to="/vault" replace />} />
                   <Route path="/staff/:id/schedule" element={<StaffSchedulePage />} />

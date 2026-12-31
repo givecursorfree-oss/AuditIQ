@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import GstWatchPanel from '../components/GstWatchPanel';
 import { AppPageContainer } from '../components/layout/AppPageContainer';
 import { PanelCard } from '../components/layout/PanelCard';
 import PageHeader from '../components/layout/PageHeader';
@@ -77,8 +79,10 @@ function viewBadge(state: string) {
 }
 
 export default function NoticesDashboard() {
+  const { user } = useAuth();
   const [clients, setClients] = useState<ClientOpt[]>([]);
   const [clientId, setClientId] = useState('');
+  const loadId = useRef(0);
   const [notices, setNotices] = useState<GstNotice[]>([]);
   const [lastPortalCheckAt, setLastPortalCheckAt] = useState<string | null>(null);
   const [dataComplete, setDataComplete] = useState(false);
@@ -116,8 +120,10 @@ export default function NoticesDashboard() {
   }, []);
 
   const loadNotices = useCallback(async (id: string) => {
+    const request = ++loadId.current;
     if (!id) {
       setNotices([]);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -129,15 +135,17 @@ export default function NoticesDashboard() {
         dataComplete: boolean;
         notices: GstNotice[];
       }>(`/gst-notices?clientId=${encodeURIComponent(id)}`);
+      if (request !== loadId.current) return;
       setClientMeta(data.client);
       setLastPortalCheckAt(data.lastPortalCheckAt);
       setDataComplete(data.dataComplete);
       setNotices(data.notices);
     } catch (e) {
+      if (request !== loadId.current) return;
       setLoadError(formatApiError(e));
       setNotices([]);
     } finally {
-      setLoading(false);
+      if (request === loadId.current) setLoading(false);
     }
   }, []);
 
@@ -288,6 +296,11 @@ export default function NoticesDashboard() {
               value={clientId}
               onChange={(e) => {
                 setClientId(e.target.value);
+                setNotices([]);
+                setClientMeta(null);
+                setLastPortalCheckAt(null);
+                setDataComplete(false);
+                setEdit(null);
                 setImportResult(null);
               }}
             >
@@ -317,7 +330,7 @@ export default function NoticesDashboard() {
         </div>
         {clientId && (
           <p role="status" className="mt-3 text-sm text-muted-foreground">
-            Last portal check:{' '}
+            Last workbook import{' '}
             {lastPortalCheckAt
               ? new Date(lastPortalCheckAt).toLocaleString('en-IN')
               : 'Never'}
@@ -327,6 +340,10 @@ export default function NoticesDashboard() {
           </p>
         )}
       </PanelCard>
+
+      {clientId && (user?.role === 'Admin' || user?.role === 'Partner') && (
+        <GstWatchPanel key={clientId} clientId={clientId} refresh={loadNotices} />
+      )}
 
       {importResult && (
         <PanelCard title="Import result" className="mb-4">

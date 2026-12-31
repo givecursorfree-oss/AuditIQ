@@ -32,6 +32,7 @@ export const NAV_GROUPS_ORDER = [
 ] as const;
 
 export const NAV_CATALOG: NavCatalogItem[] = [
+  ...(import.meta.env.VITE_OFFICE_ENABLED === 'true' ? [{ id: 'office', path: '/office', label: 'Office documents', group: 'Audit Work', roles: ['Partner', 'Admin', 'Manager', 'Staff'] }] : []),
   { id: 'dashboard', path: '/', label: 'Dashboard', group: 'Main', permission: { module: 'dashboard', action: 'view' } },
   { id: 'compliance-calendar', path: '/compliance-calendar', label: 'Compliance Calendar', group: 'Main', roles: ['Partner', 'Admin', 'Manager'], permission: { module: 'engagements', action: 'view' }, sidebarHidden: true },
   { id: 'services', path: '/services', label: 'Service Catalog', group: 'Main', roles: ['Partner', 'Admin', 'Manager', 'Staff'], hierarchyExclude: true, permission: { module: 'engagements', action: 'view' }, sidebarHidden: true },

@@ -2,3 +2,5 @@
 ops/*.conf text eol=lf
 client/nginx*.template text eol=lf
 client/docker-entrypoint.sh text eol=lf
+ops/*.sh text eol=lf
+ops/gst-worker/*.sh text eol=lf
